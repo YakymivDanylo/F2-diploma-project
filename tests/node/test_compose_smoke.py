@@ -233,12 +233,14 @@ def test_live_full_peer_awareness(network: dict[str, dict]) -> None:
   def aware():
     for node in NODES:
       _, info = _get(node, "/node/info")
-      # a superset: the Sybil walkthrough step may have added fake non-validator peers
-      if not set(NODES) - {node} <= set(info["peer_health"]):
+      # a superset: the Sybil walkthrough step may have added fake non-validator peers; the
+      # other three institutions' nodes must be reachable ("up"), not merely known
+      health = info["peer_health"]
+      if any(health.get(other) != "up" for other in set(NODES) - {node}):
         return False
     return True
 
-  _wait(aware, "every node to know the other three")
+  _wait(aware, "every node to reach the other three (peer_health up)")
 
 
 def test_live_institutions_are_distinct(network: dict[str, dict]) -> None:
