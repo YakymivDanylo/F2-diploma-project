@@ -1,0 +1,21 @@
+# Registries and keys are mounted at run time, never baked into an image layer.
+.git
+.venv
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.claude
+.obsidian
+.zed
+**/__pycache__
+data/
+config/*.json
+attacks/
+tests/
+web/
+results/
+docs/
+F2_Diploma_Yakymiv_DR/
+**/*.pem
+**/*.key
+**/.env*

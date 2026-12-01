@@ -1,0 +1,28 @@
+{
+  "issuers": [
+    {
+      "issuer_id": "issuer1",
+      "name": "Institution A",
+      "public_key": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEPomGSHg5ozGxoWEJSAgG3v5/hODv\nWYPizQJ/vA4JgEDJKJCsEQO3nCUXh7Qw0ez2THP70IG98FrL9reHlq5n3w==\n-----END PUBLIC KEY-----\n",
+      "retired_at": null
+    },
+    {
+      "issuer_id": "issuer2",
+      "name": "Institution B",
+      "public_key": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEcBGvr7po/Y4OyoBA9h5qOZWKVGTJ\nzRSvfDtmzrOg/HH5r7i0Xi1q45YZXBqDyFaFxV15kQ82gTigrH59MZ52bQ==\n-----END PUBLIC KEY-----\n",
+      "retired_at": null
+    },
+    {
+      "issuer_id": "issuer3",
+      "name": "Institution C",
+      "public_key": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEd+YLzxjjQMqzbFRcz7ByRRZPeCoC\nM5gkVPMq5nsebPQiNS68vFyyNLpfoGPE/E8hadtTUVPtF19luJAugx1jkQ==\n-----END PUBLIC KEY-----\n",
+      "retired_at": null
+    },
+    {
+      "issuer_id": "issuer4",
+      "name": "Institution D",
+      "public_key": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEEnR3VTjTjuFnYb1xkZnpuCi/YEwa\nK8//i7/7DNekf55YMtwPFpstfBSKg8Hp92m2cNGGuFySp2+r4PKgRWkz2w==\n-----END PUBLIC KEY-----\n",
+      "retired_at": null
+    }
+  ]
+}
