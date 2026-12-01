@@ -23,6 +23,8 @@ data/
 *.key
 *.pem
 config/*.local.json
+config/validators.json
+config/issuers.json
 .env
 .env.local
 

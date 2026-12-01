@@ -10,6 +10,9 @@ from pathlib import Path
 
 NODE_DIR = Path(__file__).resolve().parents[2] / "src" / "node"
 OWNER = "chain_state.py"
+# The offline first-start CLI (Slice 19) writes genesis into a new volume before any node runs; it
+# never runs inside a node process and depends on blockchain_core only (test_init_chain.py).
+OFFLINE_WRITERS = {OWNER, "init_chain.py"}
 
 MUTATORS = {"append", "insert", "extend", "pop", "remove", "clear"}
 CHAIN_ATTRS = {"_blocks", "blocks"}
@@ -206,7 +209,8 @@ def test_no_chain_mutation_outside_chain_state() -> None:
   offenders = {
     str(path.relative_to(NODE_DIR)): hits
     for path, source in _node_sources()
-    if path.name != OWNER and (hits := find_chain_mutations(source))
+    if path.relative_to(NODE_DIR).as_posix() not in OFFLINE_WRITERS
+    and (hits := find_chain_mutations(source))
   }
   assert offenders == {}
 

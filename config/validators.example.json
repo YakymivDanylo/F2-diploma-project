@@ -1,0 +1,26 @@
+{
+  "n": 4,
+  "f": 1,
+  "validators": [
+    {
+      "node_id": "node1",
+      "public_key": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEHQTEhBmwjjOK3q4BeXX1rvFMEuKD\noO3jlsu3yVUK5LaOvfyWBZa4QgHr81dcNeaEJQGh9p2OENG2fiid4tV9sA==\n-----END PUBLIC KEY-----\n",
+      "retired_at": null
+    },
+    {
+      "node_id": "node2",
+      "public_key": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAElRrfwd+4ZFUDp9Lj6yumLWZILNjL\nAe58rRmYhyXNLKsKpkve/TYUDj+feBstiUfZxS/r0vsOtJv7nzdSFnNFaA==\n-----END PUBLIC KEY-----\n",
+      "retired_at": null
+    },
+    {
+      "node_id": "node3",
+      "public_key": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEJzhQ8+XKGge9bAGqjosC/9vrLZM9\nc/C90KlxqoMGX8w0DpFvJUu3q+21TutnGVnTZyrTPZ/s3Truic4KQ+a44w==\n-----END PUBLIC KEY-----\n",
+      "retired_at": null
+    },
+    {
+      "node_id": "node4",
+      "public_key": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEPUYmIOk2X20FN9DRHd1LRblx7EpO\nAw6dsx5RRRFwk6PlCheqcwkb4UWsRO7FEgsxQR9vEXotP6R1jTjxIGScwA==\n-----END PUBLIC KEY-----\n",
+      "retired_at": null
+    }
+  ]
+}

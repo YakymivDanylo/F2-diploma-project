@@ -2,6 +2,12 @@
 
 All notable changes to this project, newest first. Entries are grouped by UTC date.
 
+## 2026-12-01
+
+### Run a four-institution demo network in Docker (Slice 19) — 10:37 UTC
+**Summary:** The system can now be started as a network of four institution nodes with one command set, and a document issued at one institution is verified at another.
+**Details:** One image runs every node; a script prepares each institution's keys and the shared lists of validators and issuers, and a one-time step creates the first block. Works in both PBFT and Proof-of-Work modes; a stopped node catches up, a tampered chain heals itself, a flood of fake peers cannot change the voting group, and a node of the other consensus mode is flagged and its blocks refused. README has the six-step demo.
+
 ## 2026-11-20
 
 ### Harden the node against abuse and tampering — 14:49 UTC

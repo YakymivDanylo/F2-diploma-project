@@ -117,6 +117,9 @@ class _WebsocketsWs:
     await self._ws.close(code)
 
 
+KNOWN_ALGORITHMS = frozenset({"genesis", "pow", "pbft"})
+
+
 class BlockReceiver:
   """Handles `block` messages from authenticated peers."""
 
@@ -128,8 +131,10 @@ class BlockReceiver:
     *,
     on_needs_sync: Callable[[str], None] | None = None,
     on_equivocation: Callable[[str, Block], None] | None = None,
+    mode: str | None = None,
   ) -> None:
     self._gateway = gateway
+    self._mode = mode  # the local consensus mode; None = do not compare (unit tests)
     self._on_equivocation = on_equivocation
     self._engine = engine
     self._manager = manager
@@ -150,6 +155,19 @@ class BlockReceiver:
     except Exception:
       self._manager.flag(peer_id, "malformed_block")
       return InboundVerdict("reject", "malformed")
+    if block.algorithm not in KNOWN_ALGORITHMS:
+      # `algorithm` is an arbitrary peer-supplied string here: never put it in a log line
+      self._manager.flag(peer_id, "malformed_block")
+      return InboundVerdict("reject", "malformed")
+    if self._mode is not None and block.algorithm not in ("genesis", self._mode):
+      # CN-TC-11.4: a peer of the other consensus mode. No protocol change - the block itself
+      # says which algorithm sealed it. Flagged (the flag logs a WARNING) and dropped before
+      # any CPU-bound validation; nothing is stored or re-broadcast.
+      self._manager.flag(
+        peer_id,
+        f"consensus_mode_mismatch: peer block {block.algorithm}, local {self._mode}",
+      )
+      return InboundVerdict("reject", "consensus_mode_mismatch")
     # Signature + full extension validation of up to a block's worth of records: CPU-bound, so
     # it runs in a worker thread instead of stalling the event loop (screen is pure).
     verdict = await asyncio.to_thread(self._gateway.screen, block)

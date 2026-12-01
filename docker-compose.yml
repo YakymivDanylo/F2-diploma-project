@@ -1,0 +1,170 @@
+# Demo network: four institutions, one validator each (nodeN <-> issuerN), n = 4, f = 1.
+#
+#   python docker/gen_demo_keys.py                  # once: keys + config/{validators,issuers}.json
+#   docker compose build
+#   docker compose --profile init run --rm init     # once per fresh volume: writes genesis
+#   docker compose up -d                            # PBFT; CONSENSUS_MODE=pow for the PoW demo
+#   docker compose down -v                          # reset (also required to switch mode)
+#
+# Keys: each node mounts ONLY its own data/keys/<node_id> directory read-only; the entrypoint
+# copies the two PEMs into a tmpfs with mode 0600 and drops privileges. (A Windows bind mount
+# shows mode 0777 in the Linux container, which the key store refuses, so the keys are never
+# read straight from the mount.) The chain file and its .pbft-state.json share one named volume.
+#
+# Nodes never wait for each other (no depends_on): a crash-looping node must not hang the rest.
+
+name: diploma
+
+x-node-env: &node-env
+  CONSENSUS_MODE: ${CONSENSUS_MODE:-pbft}
+  EXPECTED_DIFFICULTY: ${EXPECTED_DIFFICULTY:-16}   # pow only: leading zero bits, same on every node
+  NODE_PORT: "8000"
+  NODE_KEY_PATH: /run/node-keys/node.pem
+  ISSUER_KEY_PATH: /run/node-keys/issuer.pem
+  CHAIN_PATH: /data/chain.json
+  VALIDATORS_PATH: /app/config/validators.json
+  ISSUERS_PATH: /app/config/issuers.json
+  CORS_ORIGINS: http://localhost:5173
+  STARTUP_SYNC_TIMEOUT_S: "10"
+
+x-node: &node
+  image: diploma-node:latest
+  build:
+    context: .
+    dockerfile: docker/node.Dockerfile
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  cap_drop: [ALL]
+  cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
+  tmpfs:
+    - /run/node-keys:mode=0700,uid=10001
+  networks: [diploma]
+  healthcheck:
+    # `serving` is true once startup sync finished and writes are accepted (not mere liveness).
+    test:
+      - CMD
+      - python
+      - -c
+      - "import json,sys,urllib.request as u; sys.exit(0 if json.load(u.urlopen('http://127.0.0.1:8000/node/info', timeout=5)).get('serving') is True else 1)"
+    interval: 5s
+    timeout: 8s
+    retries: 12
+    start_period: 30s
+
+services:
+  node1:
+    <<: *node
+    environment:
+      <<: *node-env
+      NODE_ID: node1
+      ISSUER_ID: issuer1
+      NODE_HOST: node1
+      SEED_PEERS: node2:8000,node3:8000,node4:8000
+    ports:
+      - "127.0.0.1:8001:8000"
+    volumes:
+      - ./data/keys/node1:/run/keys-src:ro
+      - ./config/validators.json:/app/config/validators.json:ro
+      - ./config/issuers.json:/app/config/issuers.json:ro
+      - node1-data:/data
+
+  node2:
+    <<: *node
+    environment:
+      <<: *node-env
+      NODE_ID: node2
+      ISSUER_ID: issuer2
+      NODE_HOST: node2
+      SEED_PEERS: node1:8000,node3:8000,node4:8000
+    ports:
+      - "127.0.0.1:8002:8000"
+    volumes:
+      - ./data/keys/node2:/run/keys-src:ro
+      - ./config/validators.json:/app/config/validators.json:ro
+      - ./config/issuers.json:/app/config/issuers.json:ro
+      - node2-data:/data
+
+  node3:
+    <<: *node
+    environment:
+      <<: *node-env
+      NODE_ID: node3
+      ISSUER_ID: issuer3
+      NODE_HOST: node3
+      SEED_PEERS: node1:8000,node2:8000,node4:8000
+    ports:
+      - "127.0.0.1:8003:8000"
+    volumes:
+      - ./data/keys/node3:/run/keys-src:ro
+      - ./config/validators.json:/app/config/validators.json:ro
+      - ./config/issuers.json:/app/config/issuers.json:ro
+      - node3-data:/data
+
+  node4:
+    <<: *node
+    environment:
+      <<: *node-env
+      NODE_ID: node4
+      ISSUER_ID: issuer4
+      NODE_HOST: node4
+      SEED_PEERS: node1:8000,node2:8000,node3:8000
+    ports:
+      - "127.0.0.1:8004:8000"
+    volumes:
+      - ./data/keys/node4:/run/keys-src:ro
+      - ./config/validators.json:/app/config/validators.json:ro
+      - ./config/issuers.json:/app/config/issuers.json:ro
+      - node4-data:/data
+
+  # One-shot, first start only: writes genesis into every node volume, then exits. It refuses to
+  # touch a chain that already exists (reset with `docker compose down -v`).
+  init:
+    image: diploma-node:latest
+    profiles: [init]
+    restart: "no"
+    network_mode: none  # writes files only
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
+    security_opt:
+      - no-new-privileges:true
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -u
+        rc=0
+        for n in node1 node2 node3 node4; do
+          chown 10001:10001 "/data/$$n"
+          setpriv --reuid=10001 --regid=10001 --clear-groups --inh-caps=-all python -m node.init_chain --chain-path "/data/$$n/chain.json" || rc=1
+        done
+        [ "$$rc" -eq 0 ] || echo "init failed for at least one node (a chain already exists?): reset with docker compose down -v" >&2
+        exit "$$rc"
+    volumes:
+      - node1-data:/data/node1
+      - node2-data:/data/node2
+      - node3-data:/data/node3
+      - node4-data:/data/node4
+
+  # Demo only: 100 signed fake-peer registrations from INSIDE the network (a host-side flood shares
+  # one source IP and would just hit the 100/60 s rate limit). `docker compose --profile flood run --rm flood`
+  flood:
+    image: diploma-node:latest
+    profiles: [flood]
+    restart: "no"
+    networks: [diploma]
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    entrypoint: ["python", "/flood.py"]
+    volumes:
+      - ./docker/flood.py:/flood.py:ro
+
+networks:
+  diploma: {}
+
+volumes:
+  node1-data: {}
+  node2-data: {}
+  node3-data: {}
+  node4-data: {}

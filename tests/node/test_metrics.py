@@ -69,6 +69,7 @@ def test_finalized_blocks_are_reported(node_env: NodeEnv) -> None:  # CN-TC-9.1
 def test_higher_difficulty_needs_measurably_more_work(node_env: NodeEnv, tmp_path) -> None:
   # CN-TC-5.2: only EXPECTED_DIFFICULTY changes; attempts are reported by the endpoint
   totals = {}
+  times = {}
   for difficulty in (1, 10):
     fresh = tmp_path / f"d{difficulty}.json"
     env = NodeEnv(**{**node_env.__dict__, "env": {**node_env.env, "CHAIN_PATH": str(fresh)}})
@@ -76,7 +77,10 @@ def test_higher_difficulty_needs_measurably_more_work(node_env: NodeEnv, tmp_pat
       _mine_blocks(client, context, 4)
       rows = client.get("/metrics/consensus").json()
       totals[difficulty] = sum(r["attempts_or_rounds"] for r in rows)
+      times[difficulty] = sum(r["time_to_finalize_ms"] for r in rows)
   assert totals[10] > 20 * totals[1]  # ~1024 vs ~2 expected attempts per block
+  # the reported time follows the work (PRD Epic 3: finalization time scales with difficulty)
+  assert times[10] > times[1]
 
 
 def test_last_n_range(node_env: NodeEnv) -> None:  # CN-TC-9.2
