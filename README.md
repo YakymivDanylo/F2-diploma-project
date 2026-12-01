@@ -45,11 +45,11 @@ docker compose --profile init run --rm init       # один раз на чис�
 docker compose up -d                              # PBFT; для PoW: CONSENSUS_MODE=pow docker compose up -d
 ```
 
-Вузли доступні лише на `127.0.0.1`: `node1` — порт 8001, `node2` — 8002, `node3` — 8003, `node4` — 8004. Контейнер вважається готовим (`healthy`), коли `GET /node/info` повертає `serving = true`, тобто початкова синхронізація завершена.
+Вузли доступні лише на `127.0.0.1`: `node1` — порт 8001, `node2` — 8002, `node3` — 8003, `node4` — 8004. Контейнер вважається готовим (`healthy`), коли `GET /node/info` повертає `serving = true`, тобто початкова синхронізація завершена. CORS дозволено лише для `http://localhost:5173` (змінна `CORS_ORIGINS`, без `*`).
 
 Зупинка й повне скидання: `docker compose down -v`. **Зміна режиму консенсусу або складності PoW (`EXPECTED_DIFFICULTY`, за замовчуванням 16 бітів) вимагає `down -v` і нового `init`**, бо ланцюжки двох режимів несумісні.
 
-Ключі кожного вузла лежать у `data/keys/<node_id>/` (у git не потрапляють); вузол монтує лише власний каталог, а entrypoint копіює ключі в tmpfs з правами `0600` і скидає права root.
+Ключі кожного вузла лежать у `data/keys/<node_id>/` (у git не потрапляють); вузол монтує лише власний каталог, а entrypoint копіює ключі в tmpfs з правами `0600` і скидає права root (на Windows bind-mount показує права `0777`, які вузол відхилив би, тому ключі ніколи не читаються з нього напряму). Крок `init` відмовляється працювати, якщо ланцюжок або `.pbft-state.json` уже існують, — тоді скиньте мережу `docker compose down -v`. Кількість вузлів фіксована (4); масштабування понад 4 заплановано в Slice 35b.
 
 ### Демонстраційний сценарій
 
@@ -119,4 +119,4 @@ python -m pytest tests/node/test_compose_smoke.py tests/node/test_mixed_mode.py 
 python -m pytest tests/node/test_compose_failures.py -v    # потрібна зупинена демо-мережа (docker compose down)
 ```
 
-Живі перевірки в `test_compose_smoke.py` пропускаються, якщо мережа не запущена; вони працюють в обох режимах.
+Живі перевірки в `test_compose_smoke.py` пропускаються, якщо мережа не запущена; вони працюють в обох режимах. Щоб пропуск не маскувався зеленим результатом, задайте `REQUIRE_LIVE=1` (наприклад, `REQUIRE_LIVE=1 python -m pytest tests/node/test_compose_smoke.py -v`): тоді відсутня або не готова мережа дає помилку, а не пропуск.
