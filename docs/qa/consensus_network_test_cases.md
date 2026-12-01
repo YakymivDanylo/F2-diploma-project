@@ -208,10 +208,10 @@ This document covers the multi-node network layer: peer registration/discovery, 
 | # | Use Case | Test Case | Expected Result |
 |---|----------|-----------|-----------------|
 | TC-10.1 | UC-10 primary | Run `docker-compose up` with the minimum 4-node configuration | All containers start; each auto-registers with seed peers; network converges to full peer awareness; each node reachable at a distinct host:port |
-| TC-10.2 | UC-10-A | Scale the compose config to more than 4 nodes | Network starts and converges correctly at the larger size |
+| TC-10.2 | UC-10-A | Scale the compose config to more than 4 nodes | Network starts and converges correctly at the larger size (deferred to Slice 35b: needs an `n = 7`, `f = 2` registry and `docker-compose.scale.yml`) |
 | TC-10.3 | UC-10-E1 | Configure two containers to bind the same host port | `docker-compose up` fails to start with a clear error surfaced to the operator |
 | TC-10.4 | UC-10-E2 | One container is misconfigured and crash-loops | Remaining nodes continue operating with a reduced peer set; no indefinite hang |
-| TC-10.5 | UC-10-EC1 | Configure a node count below the safe minimum for the intended PBFT fault tolerance (`n < 3f+1`) | System documents/warns about the invalid fault-tolerance configuration at startup rather than silently running unsafe |
+| TC-10.5 | UC-10-EC1 | Configure a node count below the safe minimum for the intended PBFT fault tolerance (`n < 3f+1`) | Startup fails with an explicit error naming `n`, `f` and the `n ≥ 3f+1` rule (decision L4, hardening pass H1); the node never starts with an unsafe fault-tolerance configuration |
 
 ---
 
@@ -392,7 +392,7 @@ Real channel between a non-primary (sender) and the primary. As built (Slice 17b
 | CN-TC-17.8 | UC-17-E2 | Inject an exception inside `append` | Lock released (context manager); chain in last consistent state; later appends do not deadlock |
 | CN-TC-17.9 | UC-17-E2 | Inject an exception inside `replace` | Same: lock released, chain unchanged/consistent, later operations proceed |
 | CN-TC-17.10 | UC-17-EC1 (Epic 3 gate, concurrency) | `tests/node/test_chain_state_concurrency.py`: append while a replace is in progress, both orderings and many interleavings (fixed seeds) | Resulting chain passes the Epic 2 validation checklist and no append is lost or interleaved, in every ordering |
-| CN-TC-17.11 | UC-17-EC2 (single-owner static check) | Static check over `src/node/**` for chain-list mutation (append, insert, extend, item assignment, deletion, rebinding) outside `ChainState`; positive control module that mutates the chain | Control fails the check; real tree passes; Slices 14, 15, 17, 17b reference `ChainState` and define no chain-mutating code |
+| CN-TC-17.11 | UC-17-EC2 (single-owner static check) | Static check over `src/node/**` for chain-list mutation (append, insert, extend, item assignment, deletion, rebinding) outside `ChainState`; positive control module that mutates the chain | Control fails the check; real tree passes; Slices 14, 15, 17, 17b reference `ChainState` and define no chain-mutating code. One named exception, `init_chain.py` (Slice 19, offline first-start CLI): matched by its path relative to `src/node`, it may import `blockchain_core` and the standard library only, and no node module may import it |
 | CN-TC-17.12 | UC-17-EC2 (single lock) | Static check counting locks guarding append/replace | Exactly one lock exists (owned by `ChainState`); no other module defines its own chain lock |
 | CN-TC-17.13 | UC-17-EC3 | Take blocks from `ChainState`, then append and replace; attempt mutation of a returned block | Returned blocks are frozen `Block` objects or deep copies: mutation raises or leaves the live chain unchanged; an earlier copy is unaltered by later append or replace |
 | CN-TC-17.14 | UC-17-EC4 | Review Epic 3 gate scope and `ChainState` API | The Epic 3 concurrency test covers append vs replace only; no snapshot operation or second lock exists at the Epic 3 gate; the three-way test is NF-TC-11.11 (Epic 6, Slice 33) |

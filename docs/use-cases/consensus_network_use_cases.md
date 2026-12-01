@@ -382,7 +382,7 @@ This document covers the multi-node network layer built on top of Epic 2's core 
 - **UC-10-E2: One container fails to start (crash loop)** — e.g., misconfiguration in one node's environment. The remaining nodes continue operating with a reduced peer set and do not hang indefinitely waiting for the failed node.
 
 ### Edge Cases
-- **UC-10-EC1**: Configured node count is below the safe minimum for the configured PBFT fault tolerance (n < 3f+1 for the intended f). The system documents/warns about this invalid fault-tolerance configuration at startup rather than silently running an under-provisioned, unsafe PBFT cluster.
+- **UC-10-EC1**: Configured node count is below the safe minimum for the configured PBFT fault tolerance (n < 3f+1 for the intended f). The node refuses to start (boot fails with an explicit error naming `n`, `f` and the `n ≥ 3f+1` rule; decision L4, hardening pass H1) rather than silently running an under-provisioned, unsafe PBFT cluster.
 
 ### Data Requirements
 - **Input**: `docker-compose.yml`, per-node environment/config (consensus mode, seed peers, difficulty, etc.).
