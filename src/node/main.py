@@ -264,6 +264,7 @@ def create_app(
     manager,
     on_needs_sync=sync.request,
     on_equivocation=on_equivocation if pbft_engine is not None else None,
+    mode=config.consensus_mode,
   )
   pbft_receiver = PbftReceiver(pbft_engine, is_validator=is_validator, flag=manager.flag)
 
