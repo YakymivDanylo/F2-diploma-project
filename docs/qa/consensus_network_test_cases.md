@@ -1,7 +1,7 @@
 # Test Cases: Consensus & Node Network (Epic 3)
 
 > Based on [PRD](../PRD.md) and [Use Cases](../use-cases/consensus_network_use_cases.md)
-
+>
 > Updated 2026-12-01, Slice 19 (Docker image and 4-node compose network, as built): 3 new `CN-TC-MI` cases (MI.78 `consensus_mode_mismatch` flag and rejection, MI.79 unknown `algorithm` string is malformed, MI.80 init step refuses over an existing chain or PBFT state); reworded in place: CN-TC-1.6, TC-10.1, TC-10.3, TC-10.4, TC-10.5, TC-11.4, CN-TC-MI.4, MI.5, MI.14 (test pointers and as-built compose details; TC-10.2 stays deferred to Slice 35b). Total is now 272 (section 19).
 >
 > Updated 2026-11-20, wave E (hardening follow-ups N1 to N9, as built): 11 new `CN-TC-MI` cases (MI.67 to MI.77: registration order, gossip off the loop, DNS pools, netguard ranges, bounded link state, cancelled handshake, suffix checks and validator backoff, Byzantine log bounds, handshake cap 8, `BYZANTINE_RESET_ON_BOOT` as a one-shot digest, boot ERROR for revoked history); reworded in place: CN-TC-MI.42 (8 handshakes), CN-TC-MI.60 (superseded by MI.76). Total is now 269 (section 19).
@@ -17,7 +17,7 @@ This document covers the multi-node network layer: peer registration/discovery, 
 ## 1. Node Startup and Peer Registration (UC-1)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-1.1 | UC-1 primary | Node A registers with node B via `POST /peers/register` with `{node_id, host, port, public_key}` | B adds A to its `PeerInfo` list (records `last_seen`) and returns its current peer list; A merges it |
 | TC-1.2 | UC-1-A | Node starts with multiple configured seed peers | Node registers sequentially with each, accumulating peer knowledge from each |
 | TC-1.3 | UC-1-C (core C-4 test) | Node boots with a fixed `ValidatorSet` config (`n`, derived `f`) | `ValidatorSet` is logged at boot; is never mutated at runtime; is never derived from or updated by `PeerInfo` registrations |
@@ -53,7 +53,7 @@ This document covers the multi-node network layer: peer registration/discovery, 
 ## 2. List Known Peers (UC-2)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-2.1 | UC-2 primary | Call `GET /peers` on a node with several registered peers | Returns the current `PeerInfo` list only; does NOT reflect `ValidatorSet` membership |
 | TC-2.2 | UC-2-E1 | Call `GET /peers` on a freshly started node with no registrations | Returns an empty list, not an error |
 | CN-TC-MI.34 | UC-2 (pagination, as built 2026-11-20), UC-1 step 2 | Fill the registry to its cap, then call `GET /peers` with no parameters, with `limit` 10 and `offset` 5, and with `limit` 0 / 257; call `POST /peers/register` and count the reply entries | Default and maximum page is 256; `limit`/`offset` slice the list; `limit` outside 1..256 is a validation error; the register reply holds at most 256 entries (this node's own entry included) (`tests/node/test_peer_hardening.py`) |
@@ -63,7 +63,7 @@ This document covers the multi-node network layer: peer registration/discovery, 
 ## 3. Chain Synchronization (UC-3)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-3.1 | UC-3 primary (simple extension) | Node B's chain is a strict, non-diverging extension of node A's current tip | A validates only the new blocks incrementally from its tip forward; adopts B's chain if valid and longer |
 | TC-3.2 | UC-3 primary (M-14 closure; reworded 2026-11-20, as built) | Node B's chain diverges from node A's local chain before A's current tip | A locates the last common block with its OWN trusted chain, pre-checks the first divergent block (CN-TC-MI.36) and validates the divergent suffix with the extension checklist starting from that common ancestor (A's own already-validated block, so the ancestry below it is never taken on B's word); validation from an untrusted base, and from-the-tip validation that skips the divergence, are never used. Full validation from genesis is used only when not even genesis is a trusted common ancestor (`tests/node/test_chain_sync.py::test_divergent_longer_chain_is_validated_from_the_common_ancestor`) |
 | TC-3.3 | UC-3 primary (single checklist) | Compare the validation checklist actually executed during chain-sync against the checklist executed during live proposal validation and `GET /node/info` cache refresh, for a PBFT chain | Identical checklist (including `commit_signatures[]` quorum verification) is used in all three; chain-sync never applies a lighter check |
@@ -98,7 +98,7 @@ This document covers the multi-node network layer: peer registration/discovery, 
 ## 4. Submit a Document for Issuance (UC-4)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-4.1 | UC-4 primary — PoW | Submit `{hash, metadata}` to a PoW node | Node duplicate-checks, server-side signs with its `IssuerKeyPair`, queues the record, begins mining, and responds with an accepted/queued acknowledgment |
 | TC-4.2 | UC-4 primary — PBFT | Submit `{hash, metadata}` to a non-primary PBFT node | Receiving node performs the duplicate check and signs the record itself (with its own configured `issuer_id`); forwards the ALREADY-SIGNED record to the primary; `issuer_id`/`signature` are never reassigned by the eventual proposer |
 | TC-4.3 | UC-4-A | Submit a batch of multiple documents together vs. a single document | Both follow the identical flow; each hash is independently duplicate-checked before batching |
@@ -122,7 +122,7 @@ This document covers the multi-node network layer: peer registration/discovery, 
 ## 5. Proof-of-Work Block Mining and Broadcast (UC-5)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-5.1 | UC-5 primary | Node mines a pending batch to find a nonce satisfying the configured difficulty | `block_hash` meets the target, `proposer_signature` attached, block finalized locally, broadcast over `WS /ws/blocks` |
 | TC-5.2 | UC-5-A | Change the configured difficulty (no code changes) and remine | Time-to-finalize measurably scales with difficulty, verifiable via `GET /metrics/consensus` |
 | TC-5.3 | UC-5-E1 | While node is still mining, a valid competing block for the same height arrives from a peer | Node abandons its own mining attempt, adopts the peer's block, re-queues its own pending batch if not included |
@@ -138,7 +138,7 @@ This document covers the multi-node network layer: peer registration/discovery, 
 ## 6. PBFT Block Proposal and Commit (UC-6)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-6.1 | UC-6 primary | Run a full pre-prepare → prepare → commit round on an n=4, f=1 `ValidatorSet` | Block is finalized identically and deterministically on every correct member |
 | TC-6.2 | UC-6 (core C-4 test) | Register many additional `PeerInfo` peers, then run a normal PBFT round | The quorum threshold (2f+1) is unaffected; it is computed exclusively over the static `ValidatorSet`, never over `PeerInfo` count |
 | TC-6.3 | UC-6 step 3 (M-7 closure) | Observe the primary's own vote-counting during a round it proposes | The primary's own `pre-prepare` counts as its implicit `prepare` vote — it does not separately send itself a `prepare` message to reach 2f+1 |
@@ -164,7 +164,7 @@ This document covers the multi-node network layer: peer registration/discovery, 
 ## 7. New Block Broadcast and Peer Adoption (UC-7)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-7.1 | UC-7 primary | Node finalizes a new block and pushes it over `WS /ws/blocks` to all connected peers | Each valid, correctly-extending peer fast-appends the block without a full chain-sync round-trip |
 | TC-7.2 | UC-7-A | A peer's WS connection was temporarily down during a broadcast | `PeerConnectionManager` reconnects with capped exponential backoff; peer falls back to REST chain-sync to catch up; per-peer connection health is exposed |
 | TC-7.3 | UC-7-E1 | Broadcast block fails validation on a receiving peer (bad signature/hash-chain link) | Peer rejects the block outright: does not append, does not re-broadcast, and flags/logs the originating peer |
@@ -181,7 +181,7 @@ This document covers the multi-node network layer: peer registration/discovery, 
 ## 8. Reject Invalid or Unsigned Proposals/Blocks (UC-8)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-8.1 | UC-8 primary | Validate an inbound block/proposal (peer broadcast, PBFT pre-prepare, or chain-sync response) using the node's injected resolver/`expected_difficulty`/`ValidatorSet` | Only passes and is accepted/processed if all checks succeed |
 | TC-8.2 | UC-8-E1 | Inbound message has no `proposer_signature` field, or it is empty | Rejected outright without further processing |
 | TC-8.3 | UC-8-E2 | Proposal is signed by a `NodeKeyPair` not belonging to any known peer/`ValidatorSet` member's public key | Rejected as a spoofing attempt |
@@ -196,7 +196,7 @@ This document covers the multi-node network layer: peer registration/discovery, 
 ## 9. Consensus Metrics Retrieval (UC-9)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-9.1 | UC-9 primary | Call `GET /metrics/consensus` on a node that has finalized several blocks | Returns per-block finalization timestamps, time-to-finalize, and algorithm-specific counters (PoW: hash attempts + hash-rate; PBFT: message round-trip counts) |
 | TC-9.2 | UC-9-A | Call the metrics endpoint with a range parameter (if supported) requesting only the last N blocks | Returns only the requested range |
 | TC-9.3 | UC-9-E1 | Call `GET /metrics/consensus` on a fresh node with no finalized blocks | Returns an empty array/list, not an error |
@@ -208,7 +208,7 @@ This document covers the multi-node network layer: peer registration/discovery, 
 ## 10. Docker-Compose Multi-Node Network Bootstrap (UC-10)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-10.1 | UC-10 primary | Run `python docker/gen_demo_keys.py`, `docker compose build`, `docker compose --profile init run --rm init`, then `docker compose up -d` (the 4-node demo network, either mode) | All containers start; each logs its `ValidatorSet` (`n = 4`, `f = 1`) and the `IssuerRegistry`, auto-registers with seed peers and becomes healthy (`GET /node/info` `serving = true`); network converges to full peer awareness; each node reachable at a distinct host port on `127.0.0.1` (8001 to 8004) (`tests/node/test_compose_smoke.py`, live checks) |
 | TC-10.2 | UC-10-A | Scale the compose config to more than 4 nodes | Network starts and converges correctly at the larger size (deferred to Slice 35b: needs an `n = 7`, `f = 2` registry and `docker-compose.scale.yml`) |
 | TC-10.3 | UC-10-E1 | Configure two containers to bind the same host port | `docker compose up` fails to start with a clear error surfaced to the operator; the shipped compose file publishes four distinct host ports, asserted by a static test (`test_ports_are_distinct_and_loopback_only`), and the clash itself is a manual step (compose reports it) |
@@ -221,7 +221,7 @@ This document covers the multi-node network layer: peer registration/discovery, 
 ## 11. Consensus Mode Configuration at Startup (UC-11)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-11.1 | UC-11 primary | Start a node with `pow` configured, and separately with `pbft` configured | Node initializes the corresponding engine and follows that mode's behavior for the process lifetime |
 | TC-11.2 | UC-11-E1 | Configure an invalid/unrecognized mode value (typo) | Node fails to start with a clear, explicit error; never silently defaults to an unintended mode |
 | TC-11.3 | UC-11-E2 | Start a node with no consensus mode specified | Node applies its documented explicit default, or fails fast with a clear message if no safe default is defined |
@@ -236,7 +236,7 @@ This document covers the multi-node network layer: peer registration/discovery, 
 ## 12. Query Node Status via `GET /node/info` (UC-12)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-12.1 | UC-12 primary | Call `GET /node/info` on a running node | Returns exactly the 15 fields `{node_id, algorithm, n, f, node_public_key, tip_index, chain_valid, first_invalid_index, quorum_status, liveness, byzantine_events, issuer_id, issuer_name, peer_health, serving}` with correct values (`issuer_id`/`issuer_name` are the node's own institution, CN-TC-MI.12; `liveness`/`byzantine_events`/`serving` see CN-TC-MI.52 to MI.54; was 12 fields before Slice 18 and the 2026-11-20 hardening pass) |
 | TC-12.2 | UC-12 primary (validity cache) | Append/sync a new block, then immediately call `GET /node/info` | `chain_valid`/`first_invalid_index` reflect the cached state updated by the append/sync event, not a freshly recomputed full revalidation |
 | TC-12.3 | UC-12-A | Call `GET /node/info` on a freshly started node with zero blocks beyond genesis | `tip_index` reflects the genesis block; `chain_valid = true`; `quorum_status` is `healthy` on a PoW node; a PBFT node that has reached no other validator reports `crash_fault_quorum_loss` in both `quorum_status` and `liveness` (CN-TC-MI.52) |
@@ -255,7 +255,7 @@ This document covers the multi-node network layer: peer registration/discovery, 
 ## 13. Document Lookup by Hash via `GET /documents/{hash}` (UC-13)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-13.1 | UC-13 primary | Request `GET /documents/{hash}` for a hash present on-chain | Returns HTTP 200 with issuer identity, issuance timestamp, containing block index, and Merkle-inclusion-proof data |
 | TC-13.2 | UC-13-A | Request `GET /documents/{hash}` for a hash never issued | Returns HTTP 404 via the standard error envelope, explicitly distinguishing "not found" from a server error |
 | TC-13.3 | UC-13-E1 | Request with a malformed hash path parameter (wrong length/non-hex/uppercase) | Rejected with a 400-level Pydantic validation error, before any chain search |
@@ -271,7 +271,7 @@ This document covers the multi-node network layer: peer registration/discovery, 
 ## 14. Construct and Inject the Key Resolver for Chain Validation (UC-14)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-14.1 | UC-14 primary | At boot, node reads `IssuerRegistry` and full `ValidatorSet` (including `retired_at` entries) | Constructs a combined resolver exposing `resolve_node_key(node_id, at_timestamp)` and `resolve_issuer_key(issuer_id, at_timestamp)` |
 | TC-14.2 | UC-14 primary | Trigger chain-sync validation, live proposal validation, and the `GET /node/info` cache refresh in sequence | All three call sites receive the SAME resolver instance and the same injected `expected_difficulty`/`ValidatorSet`, each passing the relevant block's own `timestamp` as `at_timestamp` |
 | TC-14.3 | UC-14 primary (dependency direction) | Inspect Epic 2's chain-validation function during any of the above calls | The function performs no registry lookup and no network call itself — it only ever receives injected parameters |
@@ -291,7 +291,7 @@ This document covers the multi-node network layer: peer registration/discovery, 
 ## 15. Cross-Cutting: Error Envelope, Input Validation, CORS, and Pagination
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-EV.1 | FR-19 | Trigger a validation error on each REST endpoint (`/peers/register`, `/documents`, `/chain`, `/node/info`, `/documents/{hash}`) | Every error response uses the exact `{"error": {"code", "message", "details"}}` envelope shape |
 | TC-EV.2 | FR-19 | Submit a malformed hash-valued field (`document_hash`, `previous_hash`, `block_hash`) to every endpoint that accepts one | All are validated against `^[0-9a-f]{64}$` and rejected uniformly when malformed |
 | TC-EV.3 | FR-19 | Submit `DocumentRecord.metadata` at, just under, and just over the server-enforced max byte-length cap | Within-limit accepted; over-limit rejected with a validation error |
@@ -307,7 +307,7 @@ This document covers the multi-node network layer: peer registration/discovery, 
 Mapping tests run against a stub `RecordForwarder`; the real channel is exercised in section 17. The closed reply-code enum is `accepted | duplicate | not_primary | not_validator | unregistered_issuer | invalid_record | auth_failed`.
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | CN-TC-15.1 | UC-15 primary | `POST /documents` with a valid `{hash, metadata}` to a non-primary; stub forwarder replies `accepted` | Node signs the record, takes the submission lock for check-sign-queue, RELEASES it before forwarding; forwarder generates a unique UUID `request_id` and awaits one reply; handler returns the normal accepted acknowledgement with the same status and body as a primary-received request; `issuer_id`/`signature` unchanged |
 | CN-TC-15.2 | UC-15-A1 | Single parameterised mapping test iterating every row of the UC-15-A1 table (7 reply codes, view change, timeout, connection failure) | Every row asserted; a new outcome added without a table row fails the test; every non-ack row uses the FR-19 envelope |
 | CN-TC-15.3 | UC-15-A1 (`accepted`) | Stub returns `accepted` | Normal accepted acknowledgement (same status and body as a primary-received request) |
@@ -343,7 +343,7 @@ Mapping tests run against a stub `RecordForwarder`; the real channel is exercise
 Real channel between a non-primary (sender) and the primary. As built (Slice 17b), "`WS /ws/pbft`" is a logical channel: `forward_record` / `forward_record_reply` message types on the authenticated peer link that also carries the PBFT messages, not a separate socket. Check order (the code returned is that of the first failing check): 1a `auth_failed`, 1b `not_validator`, 2 `not_primary`, 3 `invalid_record` (shape), 4 `unregistered_issuer` (added by Epic 6, Slice 31b), 5 `invalid_record` (record signature), 6 `duplicate`, 7 queue and `accepted`. The check-4 cases are verified by `nfr_operations_test_cases.md` (NF-TC-4.x) once Slice 31b lands.
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | CN-TC-16.1 | UC-16 primary | n = 4 PBFT: non-primary N2 signs a record and sends `forward_record` with a fresh `request_id`; primary runs checks 1a to 6 | Primary queues the record and replies `accepted`; N2 returns the normal acknowledgement; record included in the next proposal and finalized exactly once in exactly one block; `issuer_id` and `signature` are those fixed by N2 |
 | CN-TC-16.2 | UC-16 primary (message contract) | Inspect request and reply for a forward; record timing of the reply versus block finalization | `request_id` is a UUID generated per request and echoed in the reply; exactly one `forward_record_reply {request_id, code}` is sent, after the accept/reject decision and BEFORE finalization |
 | CN-TC-16.3 | UC-16-A1 | `POST /documents` to the primary | No `forward_record` sent and no reply generated; primary signs and queues directly |
@@ -386,7 +386,7 @@ Real channel between a non-primary (sender) and the primary. As built (Slice 17b
 ## 18. `ChainState` Append vs Chain-Sync Replace (UC-17; plan Slice 16a; PRD FR-32)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | CN-TC-17.1 | UC-17 primary | `ChainState.replace(longer_valid_chain)` holds the lock; call `append(block)` meanwhile | Append waits for the lock; after the replace it runs against the NEW tip: appended if it extends it, else rejected as not extending the tip and node falls back to chain sync (UC-7-E2) |
 | CN-TC-17.2 | UC-17 postconditions | Validate the final chain with the full Epic 2 checklist; compare persisted chain and validity cache | Chain valid; no append lost or interleaved with a replace; chain is wholly old-plus-appends or wholly new-plus-appends; cache and persisted chain match |
 | CN-TC-17.3 | UC-17 side effects | Replace while mining / a PBFT round is in progress | Round abandoned and restarted against the adopted chain (UC-3-EC2); validity cache updated |
@@ -420,7 +420,7 @@ Real channel between a non-primary (sender) and the primary. As built (Slice 17b
 ## 19. Coverage Matrix and Totals (v1.8 additions)
 
 | Use case | Scenarios | Test cases | Count |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | UC-15 | primary, A1-A4, E1-E6, EC1-EC4, plus FR-22 (x) side-effect | CN-TC-15.1 to 15.27 | 27 |
 | UC-16 | primary, A1-A5, E1-E9 (E9 as 8 pair tests), EC1-EC7 (EC6 censorship detection = 16.35, EC7 full mempool / per-sender quota = 16.36), plus FR-22 (x) and PoW mode scope | CN-TC-16.1 to 16.36 | 36 |
 | UC-17 | primary, A1-A3, E1-E2, EC1-EC4, plus postconditions and side effects | CN-TC-17.1 to 17.14 | 14 |

@@ -9,7 +9,7 @@ This document covers PRD Epic 6 (v1.9, FR-1 to FR-23): Prometheus export and the
 **Flows MOVED to Epic 3 (no NF-TC; covered by CN-TC in `consensus_network_test_cases.md`):**
 
 | Moved E6 flow | Epic 3 owner | Covering test cases |
-|---|---|---|
+| --- | --- | --- |
 | E6-UC-4-A4 (duplicate forward) | UC-16-A5, UC-15-A1 | CN-TC-16.8, CN-TC-15.4 |
 | E6-UC-4-A5 (stale view, `not_primary`) | UC-16-A4, UC-16-E3, UC-15-A3 | CN-TC-16.7, CN-TC-16.12, CN-TC-15.14 |
 | E6-UC-4-A6 (unauthenticated forward) | UC-16-E1, UC-16-E2 | CN-TC-16.9, CN-TC-16.10, CN-TC-16.11 |
@@ -33,7 +33,7 @@ This document covers PRD Epic 6 (v1.9, FR-1 to FR-23): Prometheus export and the
 ## 1. Prometheus Metrics Export (E6-UC-1)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-1.1 | E6-UC-1 primary | `GET /metrics` on a running node; finalize one block; scrape again; reject one block with `failure_type = "signature"`; scrape a third time | 200 with `Content-Type: text/plain; version=0.0.4`; body has `chain_height`, `peer_connections{state}`, `consensus_finalization_seconds{algorithm}`, `mempool_size`, `blocks_rejected_total{failure_type}`; after finalize `chain_height` +1 and histogram `_count` +1 (equal to the `ConsensusMetric` row count of `GET /metrics/consensus`); after the reject `blocks_rejected_total{failure_type="signature"}` +1; no auth required |
 | NF-TC-1.2 | E6-UC-1-A1 | Call `GET /metrics` and `GET /metrics/consensus` on the same node | Both 200; JSON shape of `/metrics/consensus` is identical to its Epic 3 contract (schema comparison) |
 | NF-TC-1.3 | E6-UC-1-A2 | Scrape a PoW-mode node, then a PBFT-mode node after finalizing blocks | PoW node: only `algorithm="pow"` histogram series populated, `pbft` absent or count 0; PBFT node: the reverse |
@@ -54,7 +54,7 @@ This document covers PRD Epic 6 (v1.9, FR-1 to FR-23): Prometheus export and the
 ## 2. Prometheus and Grafana Stack (E6-UC-2)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-2.1a | E6-UC-2 primary (plain scrape, Slice 30) | Copy `.env.example` to `.env`, set password, `docker compose up -d --build` (pre-TLS stack); query `/api/v1/targets`; log into Grafana | Prometheus (9090) and Grafana (3000) are bound to `127.0.0.1`; at least 4 node targets scraped over plain `http` and all `health = "up"`; datasource and one dashboard already provisioned; dashboard renders chain height, peer connections by state and finalization p50/p95 by algorithm from at least 2 nodes. Owned by Slice 30 |
 | NF-TC-2.1b | E6-UC-2 primary (TLS scrape, Slice 32b) | Same stack after TLS is enabled; query `/api/v1/targets` | At least 4 node targets scraped over `https` with `tls_config` (`ca_file`, `server_name`) and all `health = "up"`; dashboard still renders from at least 2 nodes. Owned by Slice 32b (needs TLS) |
 | NF-TC-2.2 | E6-UC-2-A1 | Start the scale compose (n = 7 and n = 10). Note: requires the scale compose, owned by Slice 35b | Prometheus scrapes all generated node targets; dashboard shows each node as a separate series |
@@ -74,7 +74,7 @@ This document covers PRD Epic 6 (v1.9, FR-1 to FR-23): Prometheus export and the
 ## 3. Per-IP Rate Limiting (E6-UC-3)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-3.1 | E6-UC-3 primary | Client A (IP X) sends 100 requests in 60 s, then the 101st; Client B (IP Y) sends its 101st in the same window; advance time by 60 s | A's 101st is 429 in the standard envelope (built by the shared `errors.py` builder) with `Retry-After` a positive integer; B is not limited; A succeeds again after the window slides; the rejected request has no chain/mempool side effect |
 | NF-TC-3.2 | E6-UC-3-A1 | Set `RATE_LIMIT_PER_MIN=20`, restart, send 21 requests | 21st returns 429; no code change involved |
 | NF-TC-3.3 | E6-UC-3-A2 | Set `RATE_LIMIT_EXEMPT_VALIDATORS=true`; send 150 requests from a static `ValidatorSet` address and from a non-validator address | Validator address is never counted or limited; other IP limited at the 101st; node logs at boot that the exemption is active |
@@ -111,7 +111,7 @@ This document covers PRD Epic 6 (v1.9, FR-1 to FR-23): Prometheus export and the
 Only Epic 6 additions are tested here (check 4 of the handler order and PoW block-level evidence). The channel, authentication, check order, dedupe, view change, timeout and HTTP mapping are CN-TC-15.x and CN-TC-16.x (see the pointer table at the top).
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-4.1 | E6-UC-4 primary | PBFT: node 2 (non-primary) forwards a validly signed record with a registered `issuer_id` to the primary | Primary authenticates sender, finds issuer in `IssuerRegistry` (check 4), verifies signature, applies duplicate rule, queues, replies `accepted` once; node 2 returns the normal acknowledgement, identical to a primary-received request |
 | NF-TC-4.2 | E6-UC-4-A1 | Public `POST /documents` with a valid body; then with a `signature` and with an `issuer_id` body field | Valid body signed with the node's registered `issuer_id` and accepted; pre-signed bodies return 400 (Epic 3 validation) and never reach the registry check |
 | NF-TC-4.3 | E6-UC-4-A2 | `POST /documents` to the current primary | No `forward_record` sent; primary signs with its own registered `issuer_id`; registry check passes; record accepted |
@@ -132,7 +132,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 5. OWASP API Security Top 10 Checklist (E6-UC-5)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-5.1 | E6-UC-5 primary | Docs check on `docs/security/owasp_api_top10_checklist.md` | Exactly rows API1:2023 to API10:2023; each has a control and an Epic/FR/test reference; all 10 filled |
 | NF-TC-5.2 | E6-UC-5-A1 | Inspect the API2 row | Marked "not applicable" with a written reason tied to the PRD scope (intentionally unauthenticated read endpoints) |
 | NF-TC-5.3 | E6-UC-5-A2 | Inspect the row for unauthenticated `POST /peers/register` | Marked "accepted risk" with reason and the measuring epic (Epic 5) |
@@ -151,7 +151,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 6. No-PII Schema Guard (E6-UC-6)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-6.1 | E6-UC-6 primary | Run `tests/core/test_no_pii.py` on the current `DocumentRecord` and `Block` schemas | Every field is on the allow-list; test passes |
 | NF-TC-6.2 | E6-UC-6-A1 | Build a record with `metadata` exactly at the cap; assert the cap constant exists | Accepted by the schema; guard confirms the cap constant is present |
 | NF-TC-6.3 | E6-UC-6-A2 | Add a non-PII structural field and update the allow-list in the same change (fixture) | Test passes; diff makes the change reviewable |
@@ -165,7 +165,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 7. TLS 1.3 for REST and WebSocket (E6-UC-7)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-7.1 | E6-UC-7 primary | `openssl s_client -tls1_3` and `-tls1_2` against every node's live listener; repeat programmatically in `tests/node/test_tls.py` | TLS 1.3 succeeds with a certificate chaining to the dev CA and no client certificate; TLS 1.2 refused with a protocol-version alert; the programmatic test connects to the LIVE listener |
 | NF-TC-7.2 | E6-UC-7-A1 | PoW mode: mine a block and broadcast over `wss://` `WS /ws/blocks` | All peers receive it; network converges |
 | NF-TC-7.3 | E6-UC-7-A2 | PBFT mode: submit a document to node 1 | pre-prepare/prepare/commit and `forward_record` travel over `wss://` `WS /ws/pbft`; document finalized on all nodes |
@@ -191,7 +191,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 8. Dev CA, Certificates, Server Authentication and Single Client Factory (E6-UC-8)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-8.1 | E6-UC-8 primary | Run the generator for n nodes plus attacker names; deliver via the init service; node 1 connects to node 2 through the factory | CA plus one cert/key per node and attacker with SANs for service names and `localhost`; one key/cert volume per service, CA cert read-only; CA private key mounted nowhere at runtime; node 1 verifies node 2's cert against `TLS_CA` and hostname; node 2 requests no client certificate |
 | NF-TC-8.2 | E6-UC-8-A1 | Re-run the generator (fresh CA, and reuse mode); restart the stack | Nodes reconnect after regeneration; reuse mode keeps existing material |
 | NF-TC-8.3 | E6-UC-8-A2 | Start the attacker container | Trusts dev CA read-only; holds CA-signed cert/key in its OWN volume; connects over TLS; holds no `node*` key material |
@@ -216,12 +216,12 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 9. Explicit Insecure Dev Mode (E6-UC-9)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-9.1 | E6-UC-9 primary | Boot with `INSECURE_DEV_MODE` unset and valid TLS config | TLS-only; no plain listener; no insecure warning |
 | NF-TC-9.2 | E6-UC-9-A1 | Boot with `INSECURE_DEV_MODE=true` and no `TLS_*` paths | Boots with plain HTTP/WS; prominent boot warning logged; requests served in the clear |
 | NF-TC-9.3 | E6-UC-9-E1 | Flag unset: plain HTTP request to the service port; `ws://` upgrade | No valid response; no upgrade succeeds |
 | NF-TC-9.4 | E6-UC-9-E2 | Flag unset with certificates missing/invalid; exercise error and retry paths | Node exits with an error; no code path serves plain traffic |
-| NF-TC-9.5 | E6-UC-9-E3 | Boot with `yes`, `1`, `True ` and empty value | Only the documented `true` enables insecure mode; others never enable it (rejected at boot or treated as unset) |
+| NF-TC-9.5 | E6-UC-9-E3 | Boot with `yes`, `1`, `"True "` (with a trailing space) and empty value | Only the documented `true` enables insecure mode; others never enable it (rejected at boot or treated as unset) |
 | NF-TC-9.6 | E6-UC-9-EC1 | Mixed network: node 3 insecure, others secure | Secure nodes refuse plain connections; node 3 is partitioned; `peer_connections` reflects it |
 | NF-TC-9.7 | E6-UC-9-EC2 | Inspect `docker compose logs` for the boot warning | Logged exactly once per boot; no secrets |
 | NF-TC-9.8 | E6-UC-9-EC3 | Static check on committed compose files | None sets `INSECURE_DEV_MODE=true`; any dev override file is clearly named and documented |
@@ -232,7 +232,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 10. Non-Root, Read-Only Containers and Volume Ownership (E6-UC-10)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-10.1 | E6-UC-10 primary | `docker compose up`; `docker compose exec node1 id -u`; inspect mounts, env, key files | Init service populates each service's own volume and sets ownership before nodes start; UID non-zero; `read_only: true`, `PYTHONDONTWRITEBYTECODE=1`, `/tmp` tmpfs; key files mode `0600` owned by the node UID; node persists blocks and writes snapshots |
 | NF-TC-10.2 | E6-UC-10-A1 | `docker compose exec attacker id -u`; run the attack harness | Non-zero UID; mounts dev CA read-only plus own cert/key; harness runs |
 | NF-TC-10.3 | E6-UC-10-A2 | Boot a node that generates its `NodeKeyPair` in-container on first boot | Key written to the keys volume with mode `0600` under the node UID |
@@ -254,7 +254,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 11. Periodic Chain Snapshots (E6-UC-11)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-11.1 | E6-UC-11 primary | Fire the snapshot timer on a node with blocks | Task takes the `ChainState` lock, copies the block list, releases the lock, then serializes and writes off the event loop (atomic write) with a unique height+counter name; prunes to `SNAPSHOT_KEEP`; logs name and height; chain-store file is never read or copied; lock hold time covers only the copy |
 | NF-TC-11.2 | E6-UC-11-A1 | `SNAPSHOT_INTERVAL_MIN=1` | A snapshot appears about every minute; no code change |
 | NF-TC-11.3 | E6-UC-11-A2 | `SNAPSHOT_KEEP=3` with 5 cycles; defaults with 25 cycles | Exactly the 3 newest remain; with defaults the 25th snapshot leaves 24 |
@@ -276,7 +276,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 12. Snapshot Integrity, Atomicity and Restore (E6-UC-12)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-12.1 | E6-UC-12 primary | Write a snapshot; stop a fresh node, copy the snapshot into the chain-store path, start it | Temp file (ignored prefix) in `SNAPSHOT_DIR` is flushed and fsynced, then `os.replace`d to the unique final name; directory fsync on POSIX only; node loads normally, runs FR-6, adopts the snapshot height and syncs the rest; snapshot contains no key material |
 | NF-TC-12.2 | E6-UC-12-A1 | Restore a snapshot at height 900 on a network at 1,000 | Node requests missing blocks via paginated `GET /chain` and reaches the tip |
 | NF-TC-12.3 | E6-UC-12-A2 | Restore a PBFT chain snapshot | Loads and passes validation including `commit_signatures[]` quorum using the boot-time `ValidatorSet` |
@@ -299,7 +299,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 13. CI Quality Gates (E6-UC-13)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-13.1 | E6-UC-13 primary | Inspect and run `.github/workflows/ci.yml` on a clean push | Runs `ruff`, `mypy`, `pytest --cov=src/blockchain_core --cov-fail-under=80`; all pass; job green |
 | NF-TC-13.2 | E6-UC-13-A1 | Inspect workflow frontend steps | `vitest` and build run as specified in the CI/CD section and pass |
 | NF-TC-13.3 | E6-UC-13-A2 | Run `tests/benchmarks/test_bench_smoke.py` in the normal pytest step | Harness runs on a 100-block chain and exits 0 |
@@ -317,7 +317,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 14. Trivy Image Scan (E6-UC-14)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-14.1 | E6-UC-14 primary | Inspect and run the CI job: restore DB cache, build from digest-pinned base, `trivy image --severity CRITICAL --exit-code 1` | 0 CRITICAL, exit 0, job green; only the node image is scanned |
 | NF-TC-14.2 | E6-UC-14-A1 | Resolve a CRITICAL by re-pinning the base digest or bumping a dependency | Next run green |
 | NF-TC-14.3 | E6-UC-14-A2 | Build the attacker image with a known CRITICAL | Not scanned by the gate; job does not fail on it |
@@ -334,7 +334,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 15. Benchmark Harness Recording and Metadata (E6-UC-15)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-15.1 | E6-UC-15 primary | Run a benchmark module twice on the same commit (harness test with a fake measurement) | Each run appends one row to `results/nfr_measurements.csv` with `nfr_id`, `value`, `target`, `pass_fail`, `mode`, `achieved_rps`, `headline`, `machine`, `commit`; the second run adds a new comparable row; first row retained |
 | NF-TC-15.2 | E6-UC-15-A1 | CI smoke run on a 100-block chain | Exits 0; a row with all columns is written to a TEMPORARY CSV (results file untouched); row is never `headline=true` |
 | NF-TC-15.3 | E6-UC-15-E1 | Run with git unavailable, outside a repo, and on a dirty tree | Explicit `unknown` marker with warning (or refusal), never a fabricated hash; dirty tree flagged (`-dirty`) and cannot be `headline=true` |
@@ -353,7 +353,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 16. NFR-P5 Full Validation of a 10,000-Block Chain (E6-UC-16)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-16.1 | E6-UC-16 primary | Harness test with an injected clock and a small fixture, plus the protocol run `--blocks 10000` | Fixture is 10,000 PoW-style blocks, 1 record each, low fixed difficulty, Epic 2 signature scheme; generation/load/deserialization completed before timing; only the FR-6 call is timed; 5 runs, median taken, real time-aware resolver; row has target 5 s and pass/fail computed from the measured median (value itself not asserted) |
 | NF-TC-16.2 | E6-UC-16-A1 | Reuse a cached fixture | Block count and tip hash verified before timing; build/load time excluded from the measured duration |
 | NF-TC-16.3 | E6-UC-16-A2 | Supplementary PBFT fixture run | Row has `mode = pbft` and a label naming the fixture (block count, n = 4 signatures per block; actual count if not 1,000); uses the same FR-6 function, median of 5, real resolver, includes `commit_signatures[]` quorum check; reported separately and never marked as the P5 pass/fail evidence |
@@ -372,7 +372,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 17. NFR-S1 Batching: Records per Second with 256-Record Batches (E6-UC-17)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-17.1 | E6-UC-17 primary | Harness test: generate signed records, group into batches up to 256, verify signatures and build Merkle roots with an injected clock | records/s = total records over elapsed; row for NFR-S1 batching with target 50 records/s and pass/fail from the measured value |
 | NF-TC-17.2 | E6-UC-17-A1 | Run the optional batch sizes 1, 32, 128 | Recorded as supplementary rows (distinct labels); they do not replace or stand in for the 256-record row |
 | NF-TC-17.3 | E6-UC-17-E1 | Inject a throughput below 50 records/s | Row recorded `fail` with the measured value; target not edited |
@@ -386,7 +386,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 18. NFR-P4 PoW Mean Block Time (E6-UC-18)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-18.1 | E6-UC-18 primary | Harness test with injected block times: calibrate over at least 100 blocks, freeze difficulty, then mine at least 30 further blocks | Mean, standard deviation, min, max computed from the post-calibration blocks only; row has difficulty, scope label (single miner in-process), machine, commit; pass/fail judged on the mean against 5 to 15 s |
 | NF-TC-18.2 | E6-UC-18-A1 | First run mean 22 s; recalibrate on a fresh chain and re-run | Recalibration is a configuration step, target unchanged; new run starts from a fresh chain; both rows retained |
 | NF-TC-18.3 | E6-UC-18-A2 | Measure on the 4-node compose network | Separate row labelled `compose network`; does not replace the single-miner row |
@@ -403,7 +403,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 19. Load-Test Client and Rate-Limiter Interplay (E6-UC-19)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-19.1 | E6-UC-19 primary | Start with `-f docker-compose.yml -f docker-compose.bench.yml`; inspect config, run metadata and a k6 run | Override raises `RATE_LIMIT_PER_MIN` above the offered rate (above 12,000/min for 200 RPS); limiter stays in the path; exemption flag not used; k6 is a service with its own `cpuset` and dev-CA cert read-only, no node keys or CA key; `constant-arrival-rate`; no 429s; limit value, `cpuset` and executor written to run metadata and cited in the row/report |
 | NF-TC-19.2 | E6-UC-19-A1 | Inspect committed config vs the bench override | `RATE_LIMIT_PER_MIN=100000` only in the bench override; committed default stays 100 |
 | NF-TC-19.3 | E6-UC-19-A2 | Review per-IP limiter tests and benchmark docs | Per-IP tests use ASGI scope injection or multiple client containers; load benchmarks use the raised limit; "distributed source IPs" is not offered as a benchmark mitigation |
@@ -423,7 +423,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 20. NFR-P1 `GET /documents/{hash}` at 200 RPS (E6-UC-20)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-20.1 | E6-UC-20 primary | Harness/protocol test with a stubbed load report: seeded finalized hashes, 200 RPS for at least 60 s open loop, one node, PBFT mode | Row records p50/p95/p99, error count, achieved RPS, `mode = pbft`, target 200 ms judged on p95; pass requires achieved RPS within the stated tolerance of 200 and 0 errors (value itself not asserted) |
 | NF-TC-20.2 | E6-UC-20-A1 | Repeat against a second node | Both runs recorded with their own node label |
 | NF-TC-20.3 | E6-UC-20-A2 | Optional PoW-mode run | Row annotated that 4 miners share host CPU; `headline=false` |
@@ -439,7 +439,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 21. NFR-P2 `POST /documents` at 50 RPS (E6-UC-21)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-21.1 | E6-UC-21 primary | Harness test with a stubbed report containing primary- and non-primary-received samples | Unique SHA-256 hashes at constant 50 RPS; latency is acceptance latency (to the accept response), not finalization; non-primary samples include the `forward_record` round-trip; THREE rows written (primary-received, non-primary-received, overall) each with p50/p95/p99, achieved RPS, traffic share and mode; each judged on p95 against 300 ms |
 | NF-TC-21.2 | E6-UC-21-A1 | Send all traffic to a single node role | All three rows still written; the empty group marked `n/a` with a note, never omitted; row states the target role and that forwarding is not per-request rate limited |
 | NF-TC-21.3 | E6-UC-21-A2 | Optional PoW-mode run | Annotated, `headline=false` |
@@ -460,7 +460,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 22. NFR-P3 PBFT Finalization Time (E6-UC-22)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-22.1 | E6-UC-22 primary | Harness test with synthetic per-node `ConsensusMetric` data (at least 100 blocks, 4 nodes) and a matching `/metrics` histogram count | S1 load applied and batch size recorded; samples are the interval pre-prepare -> local commit quorum from ALL correct nodes; count cross-checked against `consensus_finalization_seconds{algorithm="pbft"}`; p95 is the judged value with mean/p50/max supplementary; batch size and sample count in the row |
 | NF-TC-22.2 | E6-UC-22-A1 | A view change occurs during the run | Affected blocks included and counted; number of view changes noted in the row |
 | NF-TC-22.3 | E6-UC-22-E1 | Inject p95 above 2 s | Recorded `fail` with cause; target unchanged |
@@ -475,7 +475,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 23. NFR-S1 End-to-End: At Least 50 Records per Second (E6-UC-23)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-23.1 | E6-UC-23 primary | Harness test with synthetic accepted/finalized counts in PBFT mode | Constant arrival rate of at least 50 records/s, batches up to 256; rate = records finalized on-chain divided by the steady-state window; headline row `mode = pbft` with target 50; backlog growth checked; all submitted records on-chain or accounted for |
 | NF-TC-23.2 | E6-UC-23-A1 | PoW-mode S1 run | Separate row, `headline=false`, annotated with 256 / 10 s = 25.6 records/s and "mode limit, not a target change"; `fail` against the unchanged 50 target |
 | NF-TC-23.3 | E6-UC-23-E1 | Inject a PBFT rate below 50 records/s | Recorded `fail` with cause note |
@@ -490,7 +490,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 24. NFR-S2 Scale from n = 4 to 7 and 10 by Configuration (E6-UC-24)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-24.1 | E6-UC-24 primary | Harness procedure for n = 4, then 7, then 10: generate compose, certs, `ValidatorSet`; start; submit a document to node 1; poll `GET /documents/{hash}` on all nodes | Row per n and mode: document finalized on every node; convergence time and nodes converged recorded; stacks torn down cleanly |
 | NF-TC-24.2 | E6-UC-24-A1 | Run the procedure in PoW mode for n = 4, 7, 10 | Converges on all nodes at each n |
 | NF-TC-24.3 | E6-UC-24-A2 | Run in PBFT mode and inspect the quorum used | Converges; quorum 2f+1 computed from configured n (3, 5, 7 for n = 4, 7, 10) |
@@ -507,7 +507,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 25. NFR-R1 Finalization with Up to floor((n-1)/3) Nodes Stopped (E6-UC-25)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-25.1 | E6-UC-25 primary | Harness procedure: stop floor((n-1)/3) non-primary nodes (1, 2, 3 for n = 4, 7, 10); submit a document to a running node | Remaining nodes finalize; finalization confirmed on all running nodes; row per n; stopped nodes stay stopped until the harness restores them |
 | NF-TC-25.2 | E6-UC-25-A1 | Stop set includes the current primary | View change elects the next primary; finalization resumes within the timeout; time to finalize recorded |
 | NF-TC-25.3 | E6-UC-25-E1 | No finalization within timeout | Recorded `fail` with cause (for example view-change timeout) |
@@ -522,7 +522,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 26. NFR-R2 Node Restart After 1,000 Blocks (E6-UC-26)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-26.1 | E6-UC-26 primary | Harness procedure `--blocks 1000`: reach 1,000 blocks (PBFT live or fixture), stop node 4, let it fall behind, restart, start timer, wait for tip | Approach recorded; node reconnects over TLS and syncs via paginated `GET /chain` with full validation; row has convergence time, block gap, approach, target 30 s with pass/fail from the measured time (value not asserted) |
 | NF-TC-26.2 | E6-UC-26-A1 | Restart with a snapshot at a recent height | Only the remainder is synced; recorded as a supplementary row |
 | NF-TC-26.3 | E6-UC-26-A2 | Fixture approach | Pre-generated chain loaded and validated through the normal load path (not injected past validation); report states the fixture approach |
@@ -539,7 +539,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 27. NFR Report and Honest Reporting (E6-UC-27)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-27.1 | E6-UC-27 primary | Docs check on `docs/results/nfr_report.md` | Lists all 19 IDs (P1-P5, S1-S2, SEC1-SEC4, C1, R1-R3, I1-I3, M1); each has unchanged target, measured value where measurable, pass/fail and evidence; measured values match the latest headline CSV row and commit hash |
 | NF-TC-27.2 | E6-UC-27-A1 | Inspect non-measurable rows | SEC1-SEC4, C1, I1-I3, M1 cite a test or gate; R3 and SEC1 cite originating Epic evidence; SEC3 cites the rate limit as mode-independent; SEC4 cites `unregistered_issuer` (PBFT) and block-level signature rejection (PoW, relying on `blocks_rejected_total`) |
 | NF-TC-27.3 | E6-UC-27-A2 | Report with a re-measured ID | Original and post-optimization results both kept, labelled with commit hashes, current one stated |
@@ -558,7 +558,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 28. Early Indicative Runs vs Headline Rows (E6-UC-28)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-28.1 | E6-UC-28 primary | Early run before hardening, then re-run at the final commit on a clean tree | Early rows `headline=false`; final-commit rows `headline=true` with final commit hash, clean tree and all nine columns populated for P1, P2 (three rows), P3, P4, P5, S1 (batching and end-to-end), S2, R1, R2; report cites only headline rows; early rows retained |
 | NF-TC-28.2 | E6-UC-28-A1 | Re-run only P5 after an optimization | New row `headline=true` with its own commit; older P5 row demoted to non-headline; both retained |
 | NF-TC-28.3 | E6-UC-28-A2 | Early run shows a miss; optimize; headline run later | Early row is never used as pass/fail evidence |
@@ -578,7 +578,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 29. SPA HTTPS Base URL, 429/503 Handling and Attacker Image Ownership (E6-UC-29)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-29.1a | E6-UC-29 primary (SPA over HTTPS, Slice 32b) | SPA with a configurable `https://` base URL (no hard-coded plain URL) issues and verifies a document | 2xx over HTTPS (dev CA trusted); no hard-coded plain URL. Owned by Slice 32b |
 | NF-TC-29.1b | E6-UC-29 primary (attacker container, Slice 33a) | Start the attacker container; inspect user, mounts and connections (cross-ref NF-TC-10.2) | Attacker starts non-root, mounts CA read-only and own cert/key from its own volume, connects over `wss://`/`https://`; no dev-CA private key or `node*` key in the attacker. Owned by Slice 33a |
 | NF-TC-29.2 | E6-UC-29-A1 | Client test: 429 with `Retry-After: 8`; advance time | Rate-limit message "retry after 8 seconds", not "document not found/invalid"; no retry before the interval; retry after the interval shows the normal result |
@@ -605,7 +605,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 30. Fail-Fast Configuration Validation at Boot (E6-UC-30)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | NF-TC-30.1 | E6-UC-30 primary | Boot with valid config, and with keys unset | Validation of all new keys occurs before any listener opens; node starts; logs effective non-secret values (never key material) |
 | NF-TC-30.2 | E6-UC-30-A1 | `INSECURE_DEV_MODE=true` with unreadable `TLS_*` paths | Not an error; boot warning of NF-TC-9.2 logged instead |
 | NF-TC-30.3 | E6-UC-30-A2 | Boot with all optional keys unset | Defaults applied: limit 100, exemption false, cap 10,000, insecure false, snapshot interval 60, keep 24, `FORWARD_ACK_TIMEOUT_MS` 2000; only invalid/missing-required values fail |
@@ -629,7 +629,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ## 31. Coverage Matrix (UC -> TC IDs)
 
 | Use case | Scenarios | Test cases | Count |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | E6-UC-1 | primary, A1-A3, E1-E5, EC1-EC5 | NF-TC-1.1 to 1.14 | 14 |
 | E6-UC-2 | primary, A1-A3, E1-E5, EC1-EC3 | NF-TC-2.1a, 2.1b, 2.2 to 2.12 | 13 |
 | E6-UC-3 | primary, A1-A6, E1-E8, EC1-EC13 | NF-TC-3.1 to 3.28 | 28 |
@@ -665,7 +665,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 ### Coverage by test category
 
 | Category | Test cases |
-|---|---|
+| --- | --- |
 | Auth boundaries (per-IP, role, insider, non-validator) | NF-TC-3.12, 4.6, 4.9, 8.6, 8.14, 8.15, 10.9, 29.5 |
 | Concurrency and race conditions | NF-TC-3.19, 3.17, 11.7, 11.8, 11.11, 12.11, 4.11 |
 | Config fail-fast (FR-23) | NF-TC-3.11, 8.7, 9.4, 9.5, 11.5, 30.1 to 30.17 |

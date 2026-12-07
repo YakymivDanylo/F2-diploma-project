@@ -23,7 +23,7 @@ A Merkle tree (Merkle, 1987) hashes the records as leaves and hashes pairs upwar
 Consensus decides which block extends the chain when several nodes propose.
 
 | Family | Idea | Fault model | Finality | Cost |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | Proof of Work | Find a nonce so the block hash is below a target; longest valid chain wins (Nakamoto, 2008) | Tolerates a minority of hash power; open membership | Probabilistic | Energy / compute; latency set by difficulty |
 | PBFT | Pre-prepare / prepare / commit rounds among a known validator set; quorum of matching votes finalizes (Castro & Liskov, 1999) | n ≥ 3f + 1 Byzantine-tolerant, known membership | Deterministic, immediate | O(n²) messages per round |
 | Proof of Authority / Stake (rotating validators) | Known or staked validators take turns | Depends on validator set and slashing/identity | Fast to deterministic | Low compute; trust in the validator list |
@@ -33,7 +33,7 @@ The thesis compares the first two **implemented by hand**. Their Sybil behaviour
 ### 1.5 Node roles
 
 | Role | Responsibility |
-|---|---|
+| --- | --- |
 | Issuer | Holds the key that signs `DocumentRecord`s; registered in the network-wide `IssuerRegistry` |
 | Validator / proposer node | Holds a node key; proposes and signs blocks, votes in PBFT; member of the static `ValidatorSet` |
 | Peer | Any connected node (`PeerInfo`), dynamic and gossip-populated; has **no** voting power |
@@ -75,10 +75,10 @@ Ukrainian-language engineering analysis with the comparison matrix is in Chapter
 2. R. C. Merkle, "A Digital Signature Based on a Conventional Encryption Function", CRYPTO '87.
 3. M. Castro, B. Liskov, "Practical Byzantine Fault Tolerance", OSDI 1999.
 4. NIST FIPS 180-4, *Secure Hash Standard*.
-5. Blockcerts, `cert-verifier-js` verification-process documentation — https://github.com/blockchain-certificates/cert-verifier-js (docs, v6.x).
-6. Security analysis of a blockchain-based protocol for the certification of academic credentials — https://arxiv.org/pdf/1910.04622.
-7. OpenAttestation / OpenCerts — https://github.com/Open-Attestation and https://github.com/OpenCerts/certificate-store-contract.
-8. EBSI Hub, Verifiable Credentials framework and verify-credentials guideline — https://hub.ebsi.eu/docs/foundations/verifiable-credentials/framework ; Issuer Trust Model — https://ec.europa.eu/digital-building-blocks/ (EBSI documentation).
+5. Blockcerts, `cert-verifier-js` verification-process documentation — <https://github.com/blockchain-certificates/cert-verifier-js> (docs, v6.x).
+6. Security analysis of a blockchain-based protocol for the certification of academic credentials — <https://arxiv.org/pdf/1910.04622>.
+7. OpenAttestation / OpenCerts — <https://github.com/Open-Attestation> and <https://github.com/OpenCerts/certificate-store-contract>.
+8. EBSI Hub, Verifiable Credentials framework and verify-credentials guideline — <https://hub.ebsi.eu/docs/foundations/verifiable-credentials/framework> ; Issuer Trust Model — <https://ec.europa.eu/digital-building-blocks/> (EBSI documentation).
 9. Hyperledger Indy / Aries documentation (summarised in Chapter 1 §1.3.3).
 
 Source quality note: items 5, 7 and 8 are the systems' own documentation and describe intended design, not independent evaluation; version-specific verifier behaviour was not re-checked against the latest releases and should be re-verified before final submission.
@@ -88,7 +88,7 @@ Source quality note: items 5, 7 and 8 are the systems' own documentation and des
 ## 3. Comparison (FR-3)
 
 | Dimension | Blockcerts | OpenCerts / OpenAttestation | EBSI | **This project** |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | Data model | JSON-LD (W3C VC), held by recipient | Salted per-field hashes, Merkle tree of fields; held by recipient | W3C VC signed with JWS; held by holder | `DocumentRecord` (`document_hash`, `issuer_id`, `issued_at`, `metadata`, issuer signature); only the hash goes on the ledger |
 | Hashing scheme | SHA-256 Merkle tree per batch, root anchored | Merkle tree of salted field hashes, root issued | JWS over the credential; hashes/identifiers on ledger | SHA-256 over canonical serialization; Merkle tree per block with domain-separated leaf/inner hashes |
 | Consensus | Inherited from Bitcoin (PoW) or Ethereum | Inherited from Ethereum / Polygon | Permissioned, authority-style validators | **Own implementation, switchable:** PoW and PBFT (n ≥ 3f + 1) |
@@ -102,7 +102,7 @@ Source quality note: items 5, 7 and 8 are the systems' own documentation and des
 ### 4.1 Decisions
 
 | # | Decision (epic) | Research finding it rests on |
-|---|---|---|
+| --- | --- | --- |
 | DD-1 | **SHA-256 everywhere** — document hash, block hash, Merkle nodes, PoW (Epics 2–3) | SHA-256 is the common primitive of Blockcerts, OpenAttestation and Bitcoin (§1.2, §2.1–2.2); well-reviewed, native in the browser Web Crypto API, so the client can hash the file without any library. |
 | DD-2 | **Merkle tree per block with domain-separated leaf/inner hashes; only hashes on ledger** (Epic 2) | Blockcerts and OpenAttestation batch many credentials under one root and anchor only the root (§2.1–2.2); inclusion proofs are O(log N) (§1.3); the second-preimage risk of unprefixed trees (§1.3) motivates the `0x00` leaf prefix. |
 | DD-3 | **Implement PoW *and* PBFT, selectable per network** (Epic 3) | Surveyed systems inherit consensus from an external chain (Bitcoin/Ethereum) or a consortium (EBSI) and cannot vary it (§2.1–2.3); comparing the Sybil and fault behaviour of the two families (§1.4) needs both under one codebase. |
@@ -124,7 +124,7 @@ Source quality note: items 5, 7 and 8 are the systems' own documentation and des
 The following guarantees are **implemented and tested** in Epic 2 (Slices 7–9, `tests/core/test_tamper_detection.py`, `tests/core/test_validation_consensus.py`, `tests/core/test_persistence.py`) and compared with the surveyed systems:
 
 | Scenario (attacker action on a persisted chain) | Detecting layer | `failure_type` |
-|---|---|---|
+| --- | --- | --- |
 | Record metadata edited, nothing recomputed | Merkle root | `merkle` |
 | Block field edited, hash not recomputed | Block hash | `hash` |
 | Middle `previous_hash` edited, hash recomputed | Hash-chain link | `link` |
@@ -141,7 +141,7 @@ Comparison paragraph. In Blockcerts and OpenCerts the integrity of a credential 
 ## 6. Traceability
 
 | PRD requirement | Section |
-|---|---|
+| --- | --- |
 | FR-1 building blocks | §1 |
 | FR-2 survey (Blockcerts required; OpenCerts, EBSI optional) | §2 |
 | FR-3 five-dimension comparison | §3 |

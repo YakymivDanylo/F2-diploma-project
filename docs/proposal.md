@@ -44,7 +44,7 @@
 ### Технологічний стек за категоріями
 
 | Категорія | Технології |
-|---|---|
+| --- | --- |
 | Мови програмування | Python (блокчейн-вузол), JavaScript/TypeScript (React) |
 | Архітектурні патерни | Розподілена P2P-мережа, hash-linking, дерево Меркла, консенсус (PoW/PBFT) |
 | Фреймворки та бібліотеки | FastAPI, asyncio, `cryptography` (ECDSA/RSA), React |
@@ -95,7 +95,7 @@ These practices concern the development and maintenance process of the system. T
 ### Technology Stack by Category
 
 | Category | Technologies |
-|---|---|
+| --- | --- |
 | Programming languages | Python (blockchain node), JavaScript/TypeScript (React) |
 | Architectural patterns | Distributed P2P network, hash-linking, Merkle tree, consensus (PoW/PBFT) |
 | Frameworks and libraries | FastAPI, asyncio, `cryptography` (ECDSA/RSA), React |
