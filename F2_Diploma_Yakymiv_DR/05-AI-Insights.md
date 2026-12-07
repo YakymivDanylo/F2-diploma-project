@@ -806,7 +806,7 @@
 4. Action `DavidAnson/markdownlint-cli2-action@v25` використовує `markdownlint-cli2` 0.24.2 з новим правилом MD060: ще 1360 зауважень (роздільні рядки таблиць `|---|`). Розділювачі 184 таблиць нормалізовано до `| --- |`; таблицю шапки SRS вирівняно.
 5. Результат: 0 зауважень в обох версіях (22 файли). Workflow `.github/workflows/docs-linter.yml` запускається на кожен Pull Request у `master`/`main` при зміні `docs/**/*.md`, права `contents: read`.
 
-**Посилання на успішний запуск пайплайну:** додається після створення Pull Request.
+**Посилання на успішний запуск пайплайну:** [Docs Quality Gate, PR #13 — markdownlint (docs/) passed](https://github.com/YakymivDanylo/F2-diploma-project/actions/runs/47811070804).
 
 ### Фінальна версія (ЛР №7)
 
