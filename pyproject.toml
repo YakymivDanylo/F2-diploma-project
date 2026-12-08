@@ -12,6 +12,7 @@ dependencies = [
   "fastapi>=0.110",
   "uvicorn[standard]>=0.29",
   "pydantic>=2.6",
+  "argon2-cffi>=23.1,<26",
 ]
 
 [project.optional-dependencies]
@@ -26,6 +27,10 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+markers = [
+  "slow: long-running test (real clock or real Argon2id cost)",
+  "compose: needs the multi-node docker compose network",
+]
 
 [tool.ruff]
 line-length = 100
@@ -38,7 +43,8 @@ select = ["E", "W", "F", "I", "UP", "B"]
 [tool.mypy]
 python_version = "3.13"
 strict = true
-packages = ["blockchain_core"]
+mypy_path = "src"  # node.accounts is checked from source (node has no py.typed)
+packages = ["blockchain_core", "node.accounts"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/blockchain_core", "src/node"]
