@@ -7,7 +7,7 @@ username field must not leak through an error message or a log line.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
@@ -56,7 +56,7 @@ class Account:
   account_id: str
   username: str
   role: Role
-  password_hash: str
+  password_hash: str = field(repr=False)  # never in a repr, log line or traceback
   status: Status
   must_change_password: bool
   sessions_valid_after: int
@@ -70,24 +70,33 @@ class Session:
   """One record of `sessions.json`; only the SHA-256 of the token is ever stored."""
 
   session_id: str
-  token_hash: str
+  token_hash: str = field(repr=False)
   account_id: str
   created_at: int
   expires_at: int
 
 
+@dataclass(frozen=True, slots=True)
+class Principal:
+  """The authenticated caller of one request (resolved from a valid session token).
+
+  `session_id` identifies the session the token belongs to, so logout can revoke exactly it.
+  """
+
+  account_id: str
+  username: str
+  role: Role
+  must_change_password: bool
+  session_id: str
+
+
 def account_object(account: Account) -> dict[str, Any]:
   """The public HTTP/CLI projection: never `password_hash` or `sessions_valid_after`."""
-  return {
-    "account_id": account.account_id,
-    "username": account.username,
-    "role": account.role.value,
-    "status": account.status.value,
-    "must_change_password": account.must_change_password,
-    "created_at": account.created_at,
-    "updated_at": account.updated_at,
-    "created_by": account.created_by,
-  }
+  out: dict[str, Any] = {}
+  for name in ACCOUNT_OBJECT_FIELDS:
+    value = getattr(account, name)
+    out[name] = value.value if isinstance(value, StrEnum) else value
+  return out
 
 
 def is_valid_username(raw: object) -> bool:
@@ -109,7 +118,8 @@ def normalize_username(raw: str) -> str:
   return raw.lower()
 
 
-def _has_lone_surrogate(text: str) -> bool:
+def has_lone_surrogate(text: str) -> bool:
+  """True if `text` holds an unpaired surrogate code point (not encodable as UTF-8)."""
   return any(0xD800 <= ord(ch) <= 0xDFFF for ch in text)
 
 
@@ -122,7 +132,7 @@ def check_password(password: str, username: str) -> None:
   """
   if not isinstance(password, str):
     raise PasswordPolicyError("password must be a string")
-  if _has_lone_surrogate(password):
+  if has_lone_surrogate(password):
     raise PasswordPolicyError("password must not contain unpaired surrogate code points")
   if not PASSWORD_MIN_CODE_POINTS <= len(password) <= PASSWORD_MAX_CODE_POINTS:
     raise PasswordPolicyError(

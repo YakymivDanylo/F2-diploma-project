@@ -6,17 +6,24 @@ cleared when the lockout starts. While a key is locked, failures for it are igno
 attempts never reach `record_failure`; in-flight ones that finish after the lock started do not
 extend it). State is bounded by an LRU of `max_tracked` keys per kind and lost on restart.
 
+Eviction never lifts a lock while an unlocked entry can go instead, and a refused (locked) check
+refreshes the key's LRU position, so flooding the tracker with new keys cannot unlock a victim
+(security review M-4). IPv6 peers are tracked per /64, the unit one client usually controls.
+
 Not thread-safe by design: the node calls it from the event loop only.
 """
 
 from __future__ import annotations
 
+import ipaddress
+import logging
 import math
 import time
 from collections import OrderedDict, deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
+log = logging.getLogger(__name__)
 INVALID_USERNAME_KEY = "<invalid>"  # one shared bucket for pattern-violating usernames
 UNKNOWN_IP_KEY = "<unknown>"  # no transport address (B-6)
 
@@ -27,14 +34,27 @@ def username_key(normalized: str | None) -> str:
 
 
 def ip_key(host: str | None) -> str:
-  """Limiter key of the transport peer address (never a forwarded header)."""
-  return host if host else UNKNOWN_IP_KEY
+  """Limiter key of the transport peer address (never a forwarded header).
+
+  IPv4 is keyed per address, IPv6 per /64 network; a missing or unparseable address shares the
+  bounded `"<unknown>"` bucket (B-6)."""
+  if not host:
+    return UNKNOWN_IP_KEY
+  try:
+    addr = ipaddress.ip_address(host)
+  except ValueError:
+    return UNKNOWN_IP_KEY
+  if isinstance(addr, ipaddress.IPv6Address):
+    if addr.ipv4_mapped is not None:
+      return str(addr.ipv4_mapped)
+    return str(ipaddress.ip_network(f"{addr}/64", strict=False))
+  return str(addr)
 
 
 @dataclass
 class _Entry:
   failures: deque[float]
-  locked_until: float | None = field(default=None)
+  locked_until: float | None = None
 
 
 class _Tracker:
@@ -50,17 +70,27 @@ class _Tracker:
     if now >= entry.locked_until:
       entry.locked_until = None  # lock over; the deque was cleared when it started
       return None
+    self.entries.move_to_end(key)  # a refused attempt keeps the lock young in the LRU
     return entry.locked_until - now
+
+  def _evict_one(self, now: float) -> None:
+    """Drop the oldest unlocked entry; only if every entry is locked, the one expiring first."""
+    for key, entry in self.entries.items():
+      if entry.locked_until is None or now >= entry.locked_until:
+        del self.entries[key]
+        return
+    victim = min(self.entries, key=lambda k: self.entries[k].locked_until or 0.0)
+    del self.entries[victim]
 
   def record(self, key: str, now: float, window_s: float, lockout_s: float) -> bool:
     if self.remaining(key, now) is not None:
       return False  # already locked: not counted, lock not extended
     entry = self.entries.get(key)
     if entry is None:
+      while len(self.entries) >= self.max_tracked:
+        self._evict_one(now)
       entry = _Entry(deque(maxlen=self.threshold))
       self.entries[key] = entry
-      while len(self.entries) > self.max_tracked:
-        self.entries.popitem(last=False)  # oldest; an evicted lock is lifted (trade-off)
     else:
       self.entries.move_to_end(key)
     entry.failures.append(now)
@@ -121,6 +151,8 @@ class LoginLimiter:
     now = self._mono()
     user_started = self._users.record(user_key, now, self.window_s, self.lockout_s)
     ip_started = self._ips.record(ip_key, now, self.window_s, self.lockout_s)
+    if ip_started and ip_key == UNKNOWN_IP_KEY:
+      log.warning("login lockout of the shared bucket for clients without a transport address")
     return user_started or ip_started
 
   def reset_username(self, user_key: str) -> None:

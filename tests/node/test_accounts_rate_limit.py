@@ -263,14 +263,64 @@ def test_recent_failure_refreshes_lru_position() -> None:
   assert lim.failure_count("u0") == 0
 
 
-def test_evicted_locked_key_is_unlocked_documented_tradeoff() -> None:
+def test_locked_key_survives_a_flood_of_new_keys() -> None:
+  # TC-AC-6.14 amended by the wave-1 security review (M-4); doc sync in D3b.
   mono = Mono()
   lim = _limiter(mono, max_tracked=100, per_ip=10_000)
   _fail_n(lim, 5, user="victim")
   assert lim.check("victim", "ip") == 900
-  for i in range(100):
+  for i in range(1000):
     lim.record_failure(f"filler{i}", "ip")
-  assert lim.check("victim", "ip") is None
+  assert lim.check("victim", "ip") == 900
+  assert lim.tracked_usernames() == 100
+
+
+def test_when_every_entry_is_locked_the_earliest_expiry_is_evicted() -> None:
+  mono = Mono()
+  lim = _limiter(mono, max_tracked=2, per_username=1, per_ip=10_000)
+  lim.record_failure("first", "ip")
+  mono.t += 10
+  lim.record_failure("second", "ip")
+  mono.t += 10
+  lim.record_failure("third", "ip")  # both tracked keys locked: "first" expires first
+  assert lim.check("first", "ip") is None
+  assert lim.check("second", "ip") is not None
+  assert lim.check("third", "ip") is not None
+
+
+def test_refused_check_keeps_a_locked_key_young() -> None:
+  mono = Mono()
+  lim = _limiter(mono, max_tracked=3, per_username=1, per_ip=10_000)
+  lim.record_failure("victim", "ip")  # locked
+  lim.record_failure("a", "ip")  # locked too (threshold 1)
+  assert lim.check("victim", "ip") is not None  # refreshes victim: "a" is now oldest
+  lim.record_failure("b", "ip")  # order now: a, victim, b (all locked, equal expiry)
+  lim.record_failure("c", "ip")  # tie on expiry: the least recently used ("a") goes
+  assert lim.check("a", "ip") is None
+  assert lim.check("victim", "ip") is not None
+  assert lim.tracked_usernames() == 3
+
+
+@pytest.mark.parametrize(
+  ("host", "key"),
+  [
+    ("2001:db8:1:2:aaaa::1", "2001:db8:1:2::/64"),
+    ("2001:db8:1:2:ffff:ffff:ffff:ffff", "2001:db8:1:2::/64"),
+    ("2001:db8:1:3::1", "2001:db8:1:3::/64"),
+    ("::ffff:10.0.0.7", "10.0.0.7"),
+    ("10.0.0.7", "10.0.0.7"),
+    ("not-an-ip", "<unknown>"),
+  ],
+)
+def test_ip_key_aggregates_ipv6_per_64(host: str, key: str) -> None:
+  assert ip_key(host) == key
+
+
+def test_rotating_ipv6_within_a_64_hits_the_same_ip_lock() -> None:
+  lim = _limiter(Mono(), per_ip=3, per_username=10_000)
+  for i in range(3):
+    lim.record_failure(f"u{i}", ip_key(f"2001:db8::{i + 1}"))
+  assert lim.check("fresh", ip_key("2001:db8::ffff")) == 900
 
 
 def test_threshold_one_locks_on_first_failure_tc_ac_6_18() -> None:

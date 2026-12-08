@@ -15,8 +15,9 @@ from unittest import mock
 
 import argon2
 import pytest
-from argon2.exceptions import InvalidHashError, VerifyMismatchError
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
+from node.accounts.model import PasswordPolicyError
 from node.accounts.passwords import HashBusy, HashPool, make_hasher
 
 
@@ -39,11 +40,11 @@ class CheapHasher:
     return "cheap$" + password
 
   def verify(self, hash: str, password: str) -> bool:
+    if not hash.startswith("cheap$"):
+      raise InvalidHashError()  # like argon2: rejected while parsing, before any cost
     self.verify_calls.append((hash, password))
     self.threads.append(threading.current_thread().name)
     password.encode("utf-8")
-    if not hash.startswith("cheap$"):
-      raise InvalidHashError()
     if hash != "cheap$" + password:
       raise VerifyMismatchError()
     return True
@@ -74,6 +75,11 @@ class BlockingHasher(CheapHasher):
     finally:
       with self._lock:
         self.active -= 1
+
+
+async def _entered(hasher: BlockingHasher) -> None:
+  """Wait (bounded) until a blocked verification has started in a worker thread."""
+  assert await asyncio.to_thread(hasher.entered.acquire, True, 30)
 
 
 def _never_fires() -> Callable[[float], Awaitable[None]]:
@@ -165,9 +171,9 @@ def test_dummy_path_performs_exactly_one_verify(encoded: str | None) -> None:
       dummy_password = hasher.hash_calls[0]
       # even the dummy's own password never authenticates through the dummy path
       assert await pool.verify_or_dummy(encoded, dummy_password) is False
-      real = [c for c in hasher.verify_calls if c[0].startswith("cheap$")]
-      assert len(real) == 1
-      assert real[0][0] == pool.dummy_hash
+      # unparseable hashes cost nothing in the double (as in argon2), so this is honest
+      assert len(hasher.verify_calls) == 1
+      assert hasher.verify_calls[0][0] == pool.dummy_hash
     finally:
       pool.close()
 
@@ -232,7 +238,7 @@ def test_slot_timeout_raises_hash_busy_with_injected_wait() -> None:
     pool = HashPool(hasher, workers=1, sleep=fake_sleep)
     try:
       holder = asyncio.ensure_future(pool.verify_or_dummy(None, _pw()))
-      await asyncio.to_thread(hasher.entered.acquire)  # slot is held by a blocked hash
+      await _entered(hasher)  # slot is held by a blocked hash
       waiter = asyncio.ensure_future(pool.verify_or_dummy(None, _pw()))
       for _ in range(100):  # let the waiter reach its slot wait
         if waits:
@@ -266,7 +272,7 @@ def test_custom_slot_wait_is_passed_to_the_timer() -> None:
     pool = HashPool(hasher, workers=1, slot_wait_s=0.5, sleep=instant)
     try:
       holder = asyncio.ensure_future(pool.verify_or_dummy(None, _pw()))
-      await asyncio.to_thread(hasher.entered.acquire)
+      await _entered(hasher)
       with pytest.raises(HashBusy):
         await pool.verify_or_dummy(None, _pw())
       assert waits == [0.5]
@@ -289,7 +295,7 @@ def test_hash_also_raises_hash_busy_when_no_slot() -> None:
     pool = HashPool(hasher, workers=1, sleep=instant)
     try:
       holder = asyncio.ensure_future(pool.verify_or_dummy(None, _pw()))
-      await asyncio.to_thread(hasher.entered.acquire)
+      await _entered(hasher)
       with pytest.raises(HashBusy):
         await pool.hash(_pw())
       hasher.gate.set()
@@ -309,7 +315,7 @@ def test_at_most_workers_concurrent_verifications(workers: int) -> None:
     try:
       tasks = [asyncio.ensure_future(pool.verify_or_dummy(None, _pw())) for _ in range(8)]
       for _ in range(workers):
-        await asyncio.to_thread(hasher.entered.acquire)
+        await _entered(hasher)
       await asyncio.sleep(0.01)  # give any extra (wrongly admitted) call a chance to start
       assert hasher.active == workers
       hasher.gate.set()
@@ -382,7 +388,7 @@ def test_cancelled_waiter_does_not_leak_a_slot() -> None:
     pool = HashPool(hasher, workers=1, sleep=_never_fires())
     try:
       holder = asyncio.ensure_future(pool.verify_or_dummy(None, _pw()))
-      await asyncio.to_thread(hasher.entered.acquire)
+      await _entered(hasher)
       waiter = asyncio.ensure_future(pool.verify_or_dummy(None, _pw()))
       await asyncio.sleep(0)
       waiter.cancel()
@@ -394,6 +400,161 @@ def test_cancelled_waiter_does_not_leak_a_slot() -> None:
     finally:
       hasher.gate.set()
       pool.close()
+
+  asyncio.run(main())
+
+
+def test_cancelled_caller_keeps_the_slot_until_the_thread_finishes() -> None:
+  """Security review M-1: cancelling a request must not free the slot of a still-running
+  Argon2 computation, otherwise cancelled requests queue unbounded executor work."""
+
+  async def main() -> None:
+    hasher = BlockingHasher()
+    pool = HashPool(hasher, workers=1, sleep=_never_fires())
+    try:
+      victim = asyncio.ensure_future(pool.verify_or_dummy(None, _pw()))
+      await _entered(hasher)
+      victim.cancel()
+      with pytest.raises(asyncio.CancelledError):
+        await victim
+      assert pool._sem.locked()  # the worker still owns the slot
+      assert hasher.active == 1
+      hasher.gate.set()
+      for _ in range(200):  # the done-callback releases via call_soon_threadsafe
+        if not pool._sem.locked():
+          break
+        await asyncio.sleep(0.01)
+      assert not pool._sem.locked()
+      assert await asyncio.wait_for(pool.verify_or_dummy(None, _pw()), timeout=10) is False
+    finally:
+      hasher.gate.set()
+      pool.close()
+
+  asyncio.run(main())
+
+
+def test_abandon_reports_a_won_acquire_and_cancels_a_pending_one() -> None:
+  async def main() -> None:
+    loop = asyncio.get_running_loop()
+    won: asyncio.Future[bool] = loop.create_future()
+    won.set_result(True)
+    assert await HashPool._abandon(won) is True  # acquire beat the timer: caller owns slot
+    pending: asyncio.Future[bool] = loop.create_future()
+    assert await HashPool._abandon(pending) is False
+    assert pending.cancelled()
+
+  asyncio.run(main())
+
+
+class _SpyHasher(argon2.PasswordHasher):
+  """A real hasher that records which hashes it verified."""
+
+  def __init__(self) -> None:
+    p = argon2.profiles.RFC_9106_LOW_MEMORY
+    super().__init__(
+      time_cost=p.time_cost,
+      memory_cost=p.memory_cost,
+      parallelism=p.parallelism,
+      hash_len=p.hash_len,
+      salt_len=p.salt_len,
+      type=p.type,
+    )
+    self.verified: list[str] = []
+
+  def verify(self, hash: str | bytes, password: str | bytes) -> bool:
+    self.verified.append(str(hash))
+    return super().verify(hash, password)
+
+
+@pytest.mark.parametrize(
+  "stored",
+  [
+    "$argon2id$v=19$m=65536,t=3,p=4$c2FsdA$aGFzaA",  # right prefix, corrupt body
+    "$argon2id$v=19$m=65536,t=3,p=4$\u00e9salt$hash",  # non-ASCII-looking junk
+    "$argon2id$v=19$m=65536,t=3,p=4$wrongsalt\u00e9$h\u00e9",
+    "\u00e9$argon2id$",  # non-ASCII
+    "$argon2i$v=19$m=65536,t=3,p=4$c2FsdHNhbHRzYWx0c2FsdA$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaA",
+  ],
+)
+def test_unusable_stored_hash_takes_the_dummy_path_real_hash(stored: str) -> None:
+  """Security review M-2 [REAL-HASH]: one real verification, always the dummy's."""
+
+  async def main() -> None:
+    hasher = _SpyHasher()
+    pool = HashPool(hasher, workers=1)
+    try:
+      assert await pool.verify_or_dummy(stored, _pw()) is False
+      assert hasher.verified == [pool.dummy_hash]
+    finally:
+      pool.close()
+
+  asyncio.run(main())
+
+
+def test_stored_hash_with_other_cost_takes_the_dummy_path_real_hash() -> None:
+  password = _pw()
+  weak = argon2.PasswordHasher(time_cost=1, memory_cost=8, parallelism=1).hash(password)
+
+  async def main() -> None:
+    hasher = _SpyHasher()
+    pool = HashPool(hasher, workers=1)
+    try:
+      assert await pool.verify_or_dummy(weak, password) is False
+      assert hasher.verified == [pool.dummy_hash]
+    finally:
+      pool.close()
+
+  asyncio.run(main())
+
+
+def test_hasher_fault_is_not_a_failed_login() -> None:
+  class Faulty(CheapHasher):
+    def verify(self, hash: str, password: str) -> bool:
+      if hash != self.dummy:
+        raise VerificationError("memory allocation error")
+      return super().verify(hash, password)
+
+  async def main() -> None:
+    hasher = Faulty()
+    hasher.dummy = ""
+    pool = HashPool(hasher, workers=1)
+    hasher.dummy = pool.dummy_hash
+    try:
+      encoded = await pool.hash(_pw())
+      with pytest.raises(VerificationError):
+        await pool.verify_or_dummy(encoded, _pw())
+      assert await pool.verify_or_dummy(None, _pw()) is False  # slot released after fault
+    finally:
+      pool.close()
+
+  asyncio.run(main())
+
+
+def test_hash_rejects_lone_surrogate_without_echoing_it() -> None:
+  async def main() -> None:
+    hasher = CheapHasher()
+    pool = HashPool(hasher, workers=1)
+    secret = "Sekret\ud800-" + _pw()
+    try:
+      with pytest.raises(PasswordPolicyError) as info:
+        await pool.hash(secret)
+      assert secret not in str(info.value) and "Sekret" not in repr(info.value)
+      assert hasher.hash_calls == [hasher.hash_calls[0]]  # only the dummy was ever hashed
+    finally:
+      pool.close()
+
+  asyncio.run(main())
+
+
+def test_close_does_not_block_on_a_running_hash() -> None:
+  async def main() -> None:
+    hasher = BlockingHasher()
+    pool = HashPool(hasher, workers=1, sleep=_never_fires())
+    task = asyncio.ensure_future(pool.verify_or_dummy(None, _pw()))
+    await _entered(hasher)
+    pool.close()  # returns immediately although a verification is still blocked
+    hasher.gate.set()
+    assert await asyncio.wait_for(task, timeout=10) is False
 
   asyncio.run(main())
 

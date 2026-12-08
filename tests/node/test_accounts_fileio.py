@@ -6,16 +6,19 @@ import os
 import stat
 import subprocess
 import sys
-import time
+import threading
 from pathlib import Path
+from typing import IO
 
 import pytest
 
 from node.accounts import fileio
 from node.accounts.fileio import (
   STORE_FILES,
+  DurabilityUnknown,
   FileLock,
   LockTimeout,
+  NotRegularFileError,
   SymlinkRefusedError,
   atomic_write,
   change_key,
@@ -74,16 +77,13 @@ def test_second_lock_in_same_process_times_out_under_a_fake_clock(tmp_path: Path
   path = tmp_path / "auth.lock"
   fake = FakeClock()
   with FileLock(path, timeout_s=2.0):
-    started = time.monotonic()
     contender = FileLock(path, timeout_s=2.0, clock=fake.clock, sleep=fake.sleep)
     with pytest.raises(LockTimeout) as info:
       contender.acquire()
-    elapsed = time.monotonic() - started
   assert not contender.locked
   assert fake.sleeps, "the loop must wait through the injected sleep"
   assert sum(fake.sleeps) >= 2.0
   assert sum(fake.sleeps) < 2.0 + 0.5
-  assert elapsed < 1.5, "no real sleeping under a fake clock"
   assert "auth.lock" in str(info.value)
 
 
@@ -130,6 +130,16 @@ def test_release_without_acquire_is_a_no_op(tmp_path: Path) -> None:
   FileLock(tmp_path / "auth.lock", timeout_s=1.0).release()
 
 
+def _readline_within(stream: IO[str], timeout_s: float) -> str:
+  """`readline` that fails the test instead of hanging the suite."""
+  result: list[str] = []
+  reader = threading.Thread(target=lambda: result.append(stream.readline()), daemon=True)
+  reader.start()
+  reader.join(timeout_s)
+  assert result, f"child printed nothing within {timeout_s} s"
+  return result[0]
+
+
 _HOLDER = """
 import sys, time
 from pathlib import Path
@@ -152,7 +162,7 @@ def test_crashed_holder_releases_the_lock(tmp_path: Path) -> None:
   )
   try:
     assert child.stdout is not None
-    assert child.stdout.readline().strip() == "locked"
+    assert _readline_within(child.stdout, 30).strip() == "locked"
     fake = FakeClock()
     with pytest.raises(LockTimeout):
       FileLock(path, timeout_s=1.0, clock=fake.clock, sleep=fake.sleep).acquire()
@@ -304,6 +314,64 @@ def test_atomic_write_fsyncs_file_then_directory(
   monkeypatch.setattr(fileio, "fsync_dir", spy_dir)
   atomic_write(tmp_path / "accounts.json", b"x")
   assert events == ["fsync", "replace", "fsync_dir"]
+
+
+def test_atomic_write_dir_fsync_failure_after_replace_reports_durability_unknown(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  """Security review M-5: the replace already happened, so callers must not assume the
+  old bytes are still in place."""
+  path = tmp_path / "accounts.json"
+  path.write_bytes(b"old")
+
+  def failing_dir_fsync(directory: Path) -> None:
+    raise OSError(5, "EIO")
+
+  monkeypatch.setattr(fileio, "fsync_dir", failing_dir_fsync)
+  with pytest.raises(DurabilityUnknown):
+    atomic_write(path, b"new")
+  assert path.read_bytes() == b"new"
+  assert isinstance(DurabilityUnknown(5, "x"), OSError)
+
+
+@POSIX
+def test_append_open_refuses_a_fifo_without_blocking(tmp_path: Path) -> None:
+  path = tmp_path / "audit.log"
+  os.mkfifo(path, 0o600)
+  with pytest.raises(NotRegularFileError):
+    open_append_fd(path)  # would block forever without O_NONBLOCK (no reader)
+
+
+@POSIX
+def test_lock_open_refuses_a_fifo(tmp_path: Path) -> None:
+  path = tmp_path / "auth.lock"
+  os.mkfifo(path, 0o600)
+  with pytest.raises(NotRegularFileError):
+    FileLock(path, timeout_s=0.0).acquire()
+
+
+@POSIX
+def test_append_fd_is_blocking_after_open(tmp_path: Path) -> None:
+  fd = open_append_fd(tmp_path / "audit.log")
+  try:
+    assert os.get_blocking(fd)
+  finally:
+    os.close(fd)
+
+
+@POSIX
+def test_permission_check_reports_a_foreign_owner(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  store = tmp_path / "accounts"
+  ensure_dir_0700(store)
+  (store / "accounts.json").write_bytes(b"{}")
+  os.chmod(store / "accounts.json", 0o600)
+  real = os.geteuid()
+  monkeypatch.setattr(fileio.os, "geteuid", lambda: real + 1)
+  report = check_permissions(store)
+  assert report.status == "insecure"
+  assert any("owned by uid" in p for p in report.problems)
 
 
 def test_fsync_dir_runs_on_every_platform(tmp_path: Path) -> None:

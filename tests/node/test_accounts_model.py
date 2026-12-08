@@ -14,6 +14,7 @@ from node.accounts.model import (
   Account,
   InvalidUsernameError,
   PasswordPolicyError,
+  Principal,
   Role,
   Session,
   Status,
@@ -87,6 +88,29 @@ def test_account_fields_match_the_schema() -> None:
     "created_at",
     "expires_at",
   ]
+
+
+def test_secret_hashes_never_appear_in_repr() -> None:
+  """Security review M-3: a logged or traceback-printed record must not leak the hash."""
+  account = _account()
+  assert account.password_hash not in repr(account)
+  assert "password_hash" not in repr(account)
+  session = Session(
+    session_id=str(uuid.uuid4()),
+    token_hash="ab" * 32,
+    account_id=account.account_id,
+    created_at=1,
+    expires_at=2,
+  )
+  assert session.token_hash not in repr(session)
+
+
+def test_principal_fields() -> None:
+  names = [f.name for f in dataclasses.fields(Principal)]
+  assert names == ["account_id", "username", "role", "must_change_password", "session_id"]
+  principal = Principal("a", "reg1", Role.ISSUER, False, "s")
+  with pytest.raises(dataclasses.FrozenInstanceError):
+    principal.role = Role.OPERATOR  # type: ignore[misc]
 
 
 def test_account_object_projection_has_exactly_the_eight_public_fields() -> None:

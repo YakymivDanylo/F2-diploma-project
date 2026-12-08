@@ -600,7 +600,7 @@ Not a numbered slice: a cross-cutting pass over Epics 2–3 as built (Slices 2�
 
 ### Slice 3b-3: Request pipeline — strict JSON parser, prefix body limits, `no-store`, CORS, Bearer header parsing, `AuthConfig`, proxy-header flag
 
-- **Wave:** 2. **Depends on:** 3b-1 (`Principal`/`Role` types). **Est.:** ~185 gross / ~135 net prod lines (3–4 days); ~50 lines move from `documents.py` to `json_body.py`.
+- **Wave:** 2. **Depends on:** 3b-1 (`Principal`/`Role` types; `Principal` lives in `node.accounts.model`, added by the wave-1 review fix, and 3b-7 re-exports it from the `node.accounts` facade). **Est.:** ~185 gross / ~135 net prod lines (3–4 days); ~50 lines move from `documents.py` to `json_body.py`.
 - **Use cases:** UC-AC-18 (all), UC-AC-19-P/A1/A2/A3/E1/E4/EC2/EC4/EC5/EC6, UC-AC-25-E1/A2/EC3, UC-AC-7-E6 and UC-AC-8-E3 (header grammar), UC-AC-10-E3/E8 (401/403 mapping).
 - **Test cases:** closed: TC-AC-18.2, 18.4, 18.5(a,b), 18.8, 18.11, 19.1, 19.3, 19.5, 19.10, 25.4, 25.7. Groundwork for TC-AC-7.16, 26.2, 26.4 (closed in 3b-8/3b-9).
 - **Files:** `src/node/api/json_body.py` `[new]`, `src/node/api/documents.py`, `src/node/api/security.py` `[new]`, `src/node/body_limit.py`, `src/node/main.py`, `src/node/config.py`, `docker/entrypoint.sh`, `README.md`, `tests/node/uvicorn_helpers.py` `[new]`, `tests/node/test_json_body.py` `[new]`, `tests/node/test_auth_transport.py` `[new]`, `tests/node/test_auth_config.py` `[new]`, `tests/node/test_auth_header.py` `[new]`
@@ -691,6 +691,7 @@ Not a numbered slice: a cross-cutting pass over Epics 2–3 as built (Slices 2�
 - **Test cases:** closed: TC-AC-24.2, 24.4 (UVI `--workers 2`), 24.7, 24.8, 24.9, 4.16, 4.18, 4.22 `[WIN]`, 18.1, 18.3, 18.5(c,d,e), 18.10, 14.15; unit groundwork for sections 7 and 20.
 - **Files:** `src/node/accounts/sessions.py` `[new]`, `src/node/accounts/service.py` `[new]`, `src/node/accounts/__init__.py`, `src/node/context.py`, `src/node/main.py`, `tests/node/conftest.py`, `tests/node/network_helpers.py`, `tests/node/chain_factory.py`, `tests/node/test_byzantine_log_and_boot.py`, `tests/node/test_chain_state_concurrency.py`, `tests/node/test_pow.py`, `tests/node/test_pow_hardening.py`, `tests/node/test_startup_sync.py`, `tests/node/test_sync_hardening.py`, `tests/node/test_accounts_sessions.py` `[new]`, `tests/node/test_accounts_service.py` `[new]`
 - **Changes:**
+  - `__init__.py`: facade exports `AccountService`, `Principal` (defined in `model.py` since the wave-1 review fix) and the domain exceptions.
   - `sessions.py` `SessionIndex`: `issue()` (`token_urlsafe(32)`, SHA-256 hex, absolute `expires_at`, cap per account revokes the oldest, purge expired), `validate(token_hash, account, now)` (expiry, active, `created_at >= sessions_valid_after`), `revoke`, persistence via `SessionFile`.
   - `service.py` `AccountService.open(auth_config, wall_ms, mono, hash_pool)`:
     - create the directory (0700); take `node.lock` (raises `NodeLockTaken`); permission check or Windows WARNING (once).

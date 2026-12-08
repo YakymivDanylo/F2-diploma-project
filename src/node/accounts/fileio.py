@@ -37,6 +37,7 @@ LOCK_POLL_S = 0.05
 
 _BINARY = getattr(os, "O_BINARY", 0)
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 # errno values that mean "somebody else holds the lock" (flock: EWOULDBLOCK; msvcrt: EACCES
 # or EDEADLOCK depending on the C runtime).
 _CONTENDED = frozenset(
@@ -63,6 +64,16 @@ class SymlinkRefusedError(OSError):
   """A path of the accounts store is a symbolic link (or a Windows reparse point)."""
 
 
+class NotRegularFileError(OSError):
+  """A store file is not a regular file (FIFO, device) or was swapped while being opened."""
+
+
+class DurabilityUnknown(OSError):
+  """`atomic_write` replaced the file but could not fsync the directory: the NEW bytes are in
+  place and visible, only their survival of a power loss is unknown. Callers that pair a write
+  with an audit entry must treat the write as committed (e.g. restore the old bytes)."""
+
+
 def _is_link(st: os.stat_result) -> bool:
   if stat.S_ISLNK(st.st_mode):
     return True
@@ -87,14 +98,38 @@ def refuse_symlink(path: Path) -> None:
 
 
 def _open_nofollow(path: Path, flags: int) -> int:
-  """Open with `O_NOFOLLOW` where available (atomic on POSIX); lstat pre-check elsewhere."""
+  """Open a regular store file without following links.
+
+  POSIX: `O_NOFOLLOW` makes the link check atomic and `O_NONBLOCK` keeps a FIFO planted in
+  place of the file from blocking the open (the flag is cleared again afterwards). Everywhere,
+  `fstat` of the opened descriptor must be a regular file and, if the path existed before,
+  the same file (`st_dev`, `st_ino`) as the pre-open `lstat` (narrows the Windows TOCTOU).
+  """
   refuse_symlink(path)
   try:
-    return os.open(path, flags | _BINARY | _NOFOLLOW, FILE_MODE)
+    before: os.stat_result | None = os.lstat(path)
+  except FileNotFoundError:
+    before = None
+  try:
+    fd = os.open(path, flags | _BINARY | _NOFOLLOW | _NONBLOCK, FILE_MODE)
   except OSError as exc:
     if exc.errno == errno.ELOOP:
       raise _symlink_error(path) from exc
+    if exc.errno == errno.ENXIO:  # write-open of a FIFO with no reader under O_NONBLOCK
+      raise NotRegularFileError(errno.EINVAL, "not a regular file", str(path)) from exc
     raise
+  try:
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+      raise NotRegularFileError(errno.EINVAL, "not a regular file", str(path))
+    if before is not None and (before.st_dev, before.st_ino) != (st.st_dev, st.st_ino):
+      raise NotRegularFileError(errno.EINVAL, "file was replaced while opening", str(path))
+    if _NONBLOCK:
+      os.set_blocking(fd, True)
+  except BaseException:
+    os.close(fd)
+    raise
+  return fd
 
 
 class FileLock:
@@ -203,7 +238,9 @@ def atomic_write(path: Path, data: bytes) -> None:
   """Replace `path` with `data`: same-directory temp file, fsync, `os.replace`, dir fsync.
 
   A crash at any point leaves either the old or the new bytes, never a partial file; a
-  failure before the replace removes the temp file. The temp file is created 0600.
+  failure before the replace removes the temp file and leaves the old bytes. A failure of the
+  directory fsync AFTER the replace raises `DurabilityUnknown`: the new bytes are in place.
+  The temp file is created 0600.
   """
   path = Path(path)
   refuse_symlink(path)
@@ -219,7 +256,10 @@ def atomic_write(path: Path, data: bytes) -> None:
     with contextlib.suppress(OSError):
       os.unlink(tmp_name)
     raise
-  fsync_dir(directory)
+  try:
+    fsync_dir(directory)
+  except OSError as exc:
+    raise DurabilityUnknown(exc.errno, "replaced, directory fsync failed", str(path)) from exc
 
 
 def open_append_fd(path: Path) -> int:
@@ -256,6 +296,8 @@ def _mode_problem(path: Path, expect_dir: bool) -> str | None:
   if not kind_ok:
     kind = "directory" if expect_dir else "regular file"
     return f"{path} is not a {kind}"
+  if sys.platform != "win32" and st.st_uid != os.geteuid():
+    return f"{path} is owned by uid {st.st_uid}, not by the node user (uid {os.geteuid()})"
   mode = stat.S_IMODE(st.st_mode)
   if mode & 0o077:
     return f"{path} has mode {mode:04o} (group/other access); fix with: chmod {wanted:o} {path}"
@@ -263,7 +305,8 @@ def _mode_problem(path: Path, expect_dir: bool) -> str | None:
 
 
 def check_permissions(directory: Path, files: tuple[str, ...] = STORE_FILES) -> PermissionReport:
-  """POSIX: the directory must be 0700-like and each existing file 0600-like, none a symlink.
+  """POSIX: the directory must be 0700-like and each existing file 0600-like, none a symlink,
+  all owned by the effective uid of the process (like OpenSSH `StrictModes`).
 
   "Like" means no group/other bits (a stricter mode such as 0400 passes). Missing files are
   not a problem here. On Windows POSIX modes do not apply and the result is `unchecked`.
