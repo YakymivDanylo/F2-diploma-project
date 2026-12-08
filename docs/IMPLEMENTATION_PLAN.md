@@ -1,7 +1,7 @@
 # Implementation Plan — Decentralized Document Verification System
 
 **Project:** Дипломна робота — «Децентралізована система верифікації документів на основі власної реалізації блокчейн-технології»
-**Source documents:** [PRD v2.0 (Epics 1–5 architecture-approved at v1.3; Epic 6 architecture-approved in review round 4, 2026-10-28)](PRD.md); Use Cases: [NFR & Operations (Epic 6)](use-cases/nfr_operations_use_cases.md), [Blockchain Core](use-cases/blockchain_core_use_cases.md), [Consensus & Network](use-cases/consensus_network_use_cases.md), [Web Interface](use-cases/web_interface_use_cases.md), [Attack Resistance Testing](use-cases/attack_resistance_testing_use_cases.md); QA Test Cases: [Blockchain Core](qa/blockchain_core_test_cases.md), [Consensus & Network](qa/consensus_network_test_cases.md), [Web Interface](qa/web_interface_test_cases.md), [Attack Resistance Testing](qa/attack_resistance_testing_test_cases.md), [NFR & Operations (Epic 6)](qa/nfr_operations_test_cases.md)
+**Source documents:** [PRD v2.0 (Epics 1–5 architecture-approved at v1.3; Epic 6 architecture-approved in review round 4, 2026-10-28)](PRD.md); PRD v2.3 adds Epic 3b (architecture review PASS WITH CHANGES, 2026-12-08); Use Cases: [Issuer and Operator Accounts (Epic 3b)](use-cases/issuer_operator_accounts_use_cases.md), [NFR & Operations (Epic 6)](use-cases/nfr_operations_use_cases.md), [Blockchain Core](use-cases/blockchain_core_use_cases.md), [Consensus & Network](use-cases/consensus_network_use_cases.md), [Web Interface](use-cases/web_interface_use_cases.md), [Attack Resistance Testing](use-cases/attack_resistance_testing_use_cases.md); QA Test Cases: [Issuer and Operator Accounts (Epic 3b)](qa/issuer_operator_accounts_test_cases.md), [Blockchain Core](qa/blockchain_core_test_cases.md), [Consensus & Network](qa/consensus_network_test_cases.md), [Web Interface](qa/web_interface_test_cases.md), [Attack Resistance Testing](qa/attack_resistance_testing_test_cases.md), [NFR & Operations (Epic 6)](qa/nfr_operations_test_cases.md)
 **Created:** 2026-09-07
 **Audience:** the thesis author, writing all code by hand, solo, over a multi-month timeline.
 
@@ -16,14 +16,15 @@ This is a **personal roadmap**, not an agent execution script. Slices are sized 
 - ordered so that no slice depends on work from a later slice,
 - flagged where an architecture or security review pass is worth doing before writing the code.
 
-**Wave assignment is deliberately NOT performed.** Waves exist to let parallel agents own disjoint file sets; here a single human executes strictly sequentially. Section 5 lists the few places where slices *could* be reordered or interleaved if you want variety, but the default is: top to bottom.
+**Wave assignment is deliberately NOT performed.** Waves exist to let parallel agents own disjoint file sets; here a single human executes strictly sequentially. Section 5 lists the few places where slices *could* be reordered or interleaved if you want variety, but the default is: top to bottom. Exception: the Epic 3b slices (3b-1…3b-9, D3b) carry Wave fields (requested 2026-12-08); see the Epic 3b header.
 
 ### Slice numbering and execution order
 
-Slice IDs are **stable labels, not a sort key** — they are never renumbered, because use cases, test cases and the PRD cite them. Letter suffixes mark slices split or inserted later. The execution order is always the order of the table in section 5 (identical to the order of the slice sections in section 3), which deviates from numeric order in exactly two places:
+Slice IDs are **stable labels, not a sort key** — they are never renumbered, because use cases, test cases and the PRD cite them. Letter suffixes mark slices split or inserted later. The execution order is always the order of the table in section 5 (identical to the order of the slice sections in section 3), which deviates from numeric order in three places:
 
 - **Epic 3 forwarding:** `16a → 16b → 17 → 18 → 17b → 19`. Slice 17 is the PBFT three-phase protocol (earlier called "17a"); `17b` (the `forward_record` channel) runs after view-change Slice 18 because its `not_primary` cases need it.
 - **Epic 6 measurement:** `34` runs before `30` (Slice 33a needs its bench smoke in CI). Order within Epic 6: `34 → 30 → 31a → 31b → 32a → 32b → 33a → 33b → 35a → 35b`.
+- **Epic 3b insertion:** 19 → 3b-1 → 3b-2 → 3b-3 → 3b-4 → 3b-5 → 3b-6 → 3b-7 → 3b-8 → 3b-9 → D3b → 20. Epic 3b IDs use the prefix "3b-"; D3b is its doc-sync deliverable.
 
 A reference to a bare "Slice 16" or "Slice 31" is stale; it must name the suffixed slice.
 
@@ -38,6 +39,7 @@ The four use-case files and the four QA files each restart numbering at `UC-1` /
 | `E4-UC-…` / `WI-TC-…` | `use-cases/web_interface_use_cases.md` | `qa/web_interface_test_cases.md` |
 | `E5-UC-…` / `AT-TC-…` | `use-cases/attack_resistance_testing_use_cases.md` | `qa/attack_resistance_testing_test_cases.md` |
 | `E6-UC-…` / `NF-TC-…` | `use-cases/nfr_operations_use_cases.md` | `qa/nfr_operations_test_cases.md` (388 test cases) |
+| `UC-AC-…` / `TC-AC-…` (unique, no extra prefix) | `use-cases/issuer_operator_accounts_use_cases.md` | `qa/issuer_operator_accounts_test_cases.md` (460 test cases) |
 
 ### TDD discipline per slice
 
@@ -62,6 +64,7 @@ For every code slice: write the listed test cases as **failing tests first**, th
 | **QA test cases** | Present, 5 files. `blockchain_core_test_cases.md` — 146 TCs; `consensus_network_test_cases.md` — 272 TCs (115 original `TC-` rows + CN-TC-15/16/17 = 77 cases for forwarding, the `forward_record` channel and `ChainState` (27 + 36 + 14), + CN-TC-MI.1…MI.80 = 80 multi-institution, startup, self-heal, signed-registration, sync-hardening, hardening-pass and Docker-network cases: 26 added in PRD v2.1 and the Epic 3 build, 28 by hardening waves A to C, 12 by wave D, 11 by wave E and 3 by Slice 19); `web_interface_test_cases.md` — 51 TCs; `attack_resistance_testing_test_cases.md` — 56 TCs; `nfr_operations_test_cases.md` (Epic 6) — 388 TCs (NF-TC, new file). **913 test case rows total** (BC 146 + CN 272 + WI 51 + AT 56 + NF 388, counted as table rows with a TC id in `docs/qa/*.md`). |
 | **Architecture review** | **PASS.** PRD v1.2 passed the second review round with 5 sentence-level polish items; v1.3 applies them and is marked "FINAL, architecture-approved" with no further review round required. Security-priority list carried into this plan's `Pre-review` flags. **Epic 6:** architecture review rounds 1–3 returned FAIL; the resolutions are recorded in the Epic 6 header; round 4 returned PASS (2026-10-28, per the project scratchpad). **Epics 1–3 as built** also passed an architect + security + docs audit in the hardening pass H1 (2026-11-20, section 3). |
 | **Existing source code** | **None.** The repository currently contains only `README.md`, `.gitignore`, and `docs/`. Every file path in this plan is therefore new; `[new]` is stated explicitly and no phantom existing paths are referenced. |
+| **Epic 3b (added 2026-12-08)** | PRD §3b v2.3; use cases UC-AC-1…25 (504 scenarios); QA 460 TC-AC rows (P0 213, P1 179, P2 68); architecture review `docs/research/epic3b_accounts_architecture_review.md` — PASS WITH CHANGES, all changes applied in PRD v2.3. Existing code verified 2026-12-08: `src/node/api/documents.py`, `body_limit.py`, `main.py` (CORS `allow_headers` is `["*"]`), `config.py`, `context.py`, `docker/entrypoint.sh` (no `--no-proxy-headers` yet). |
 
 ---
 
@@ -111,6 +114,10 @@ results/nfr_measurements.csv  docs/results/nfr_report.md
 docker/{prometheus.yml,grafana/,certs/}  docker-compose.{bench,scale}.yml  .env.example
 .github/workflows/ci.yml  docs/security/owasp_api_top10_checklist.md
 tests/{infra,benchmarks,docs}/  tests/test_layering.py
+# Epic 3b (Slices 3b-1…3b-9)
+src/node/accounts/{__init__,__main__,model,fileio,store,passwords,sessions,audit,rate_limit,service,cli}.py  # no FastAPI imports
+src/node/api/{json_body,security,auth,admin}.py
+tests/node/{auth_helpers,uvicorn_helpers}.py  tests/node/test_{accounts,auth,admin,documents_auth,documents_audit}_*.py
 ```
 
 `benchmarks/` may import `src/*`; `src/*` never imports `benchmarks/` or `attacks/`.
@@ -516,9 +523,306 @@ Not a numbered slice: a cross-cutting pass over Epics 2–3 as built (Slices 2�
 
 ---
 
+## Epic 3b — Issuer and operator accounts (added 2026-12-08)
+
+**Sources:** [PRD §3b v2.3](PRD.md) (FR-1…FR-22, architecture review applied); [use cases](use-cases/issuer_operator_accounts_use_cases.md) (UC-AC-1…UC-AC-25, 504 scenarios, D-1…D-12); [architecture review](research/epic3b_accounts_architecture_review.md) (verdict **PASS WITH CHANGES**; module layout §3, security pre-review list §4); [QA test cases](qa/issuer_operator_accounts_test_cases.md) (460 TC-AC rows: 213 P0, 179 P1, 68 P2; open points §28).
+
+**Position.** Runs after Slice 19 (Epic 3 gate) and before Slice 20 (Epic 4), because the Epic 4 Issue page logs in through it (PRD Epic 4 FR-8). Closes risk R-1 (`docs/2_design.md` 2.4.1). Slice IDs are `3b-1` to `3b-9` (code, TDD) plus `D3b` (doc sync). They are stable labels like every other ID in this file.
+
+**Waves (exception to section 9).** Unlike the rest of this plan, Epic 3b slices carry a `Wave:` field, as requested on 2026-12-08. A wave is a dependency layer with exclusive file ownership: no file appears in two slices of the same wave, so within a wave the slices can be done in any order or in parallel. The solo default is still the order of section 5.
+
+### Binding implementation decisions (author, 2026-12-08; answers to QA §28)
+
+- **B-1 (§28.1, D-1).** Validation precedes readiness on `POST /documents`. Slice 3b-9 greps `tests/node` for invalid-body-to-not-ready-node assertions and updates them; TC-AC-10.16 pins the new order.
+- **B-2 (§28.2).** `sessions.json` never degrades the node. Unparseable OR unknown `format_version` → ERROR log + empty session set. Only `accounts.json`, the audit log, permissions and directory problems degrade the node. TC-AC-4.11(b) is implemented this way; UC-AC-4-E2 and the TC row are aligned in D3b.
+- **B-3 (§28.3).** The boot WARNING condition is zero ACTIVE operators. Tests assert the substrings `operator` and `create --role operator`.
+- **B-4 (§28.4).** A missing `limit` means `min(endpoint default, MAX_PAGE_SIZE)` (100 for `/admin/accounts`, 50 for `/admin/audit`). An explicit `limit > MAX_PAGE_SIZE` is `422`, never clamped.
+- **B-5 (§28.5).** `audit-repair` does NOT clear a head-`seq` regression; only a node restart does.
+- **B-6 (§28.6).** A missing transport address gives `source_ip = null` and the limiter key `"<unknown>"` (one bounded bucket).
+- **B-7 (§28.7–8).** Uvicorn behaviour (proxy headers, access log, chunked bodies, `--workers`) is proven with a real uvicorn process (`UVI`, helper from 3b-3). Concurrency tests use `httpx.AsyncClient` + `ASGITransport` driven by `asyncio.run` (no `pytest-asyncio` in the project). TC-AC-25.1 rotates usernames.
+- **B-8 (§28.10–14).** The implementation fixes the CLI and log message wording; tests assert exit code + line number + one stable substring. The inode-reuse residual is neither tested nor claimed. TC-AC-18.4 enumerates per-variable values. `[BLOCKED-E6]` rows (4.19, 6.20, 16.3) stay skipped. UC→FR traceability is renumbered in D3b.
+- **B-9 (§28.9).** Every wait takes an injectable clock/timeout: the hash-slot wait (2 s), the node `auth.lock` wait (2 s), the CLI lock wait (10 s), plus the wall clock (epoch ms) and the monotonic clock. Only TC-AC-1.22 keeps one real 10 s run (`slow` marker).
+
+### Rules for every Epic 3b slice
+
+- `node.accounts` never imports `fastapi`, `starlette`, `node.api`, `node.main`, `node.context`, `node.consensus` or `node.network`. `blockchain_core` is not modified; the node uses only the public `blockchain_core.canonicalize`. The AST test from 3b-1 runs in every later slice's Verify.
+- `src/node/accounts/__init__.py` is edited only in 3b-1 (docstring) and 3b-7 (facade exports), so W2 slices never collide on it.
+- New tests are flat in `tests/node/` with unique `test_accounts_*` / `test_auth_*` / `test_admin_*` names (no `__init__.py`; the rootdir-unique basename rule).
+- Tests inject a cheap hasher with the production interface, except `[REAL-HASH]` rows. Passwords in fixtures are random per run (FR-20). POSIX-only tests carry `skipif(sys.platform == "win32")`.
+- Error responses reuse `ApiError` (with `headers`) and the `{"error": {code, message, details}}` envelope.
+- **Common verify tail (`CHECK`):** `python -m ruff check src tests; python -m ruff format --check src tests; python -m mypy; python -m pytest -q` (the whole suite must stay green; Epic 3 has ~1550 tests).
+
+---
+
+### Slice 3b-1: Accounts domain model and file primitives
+
+- **Wave:** 1. **Depends on:** Slice 19. **Est.:** ~170 prod lines (3–4 days).
+- **Use cases:** UC-AC-1-E3, UC-AC-1-E4, UC-AC-5-A1, UC-AC-5-E12 (helpers), UC-AC-9-E2/E10/E11 (policy), UC-AC-17-A4, UC-AC-24-A2/A3/E2/E3/EC1/EC3 (primitives).
+- **Test cases:** closed: TC-AC-17.6. Unit groundwork (closed in 3b-6/3b-8/3b-9): TC-AC-1.11, 1.12, 5.4, 5.10–5.12, 5.23, 9.6, 9.12, 9.13, 24.3, 24.6, 24.7, 14.15.
+- **Files:** `src/node/accounts/__init__.py` `[new]`, `src/node/accounts/model.py` `[new]`, `src/node/accounts/fileio.py` `[new]`, `tests/node/test_accounts_model.py` `[new]`, `tests/node/test_accounts_fileio.py` `[new]`, `tests/node/test_accounts_layering.py` `[new]`
+- **Changes:**
+  - `model.py`: `Role` and `Status` enums; frozen `Account` and `Session` dataclasses (fields per PRD §3b Schema changes); `account_object()` projection (exactly the 8 public fields).
+  - `model.py`: `normalize_username(raw)` runs `re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{2,63}", raw, re.ASCII)` on the raw input first, then `.lower()`; a trailing `\n` and the Kelvin sign are rejected.
+  - `model.py`: `check_password(pw, username)` allows 12..128 code points, rejects a lone surrogate, rejects a password equal to the username, and never echoes the value; `is_valid_uuid`.
+  - `fileio.py`: `FileLock(path, timeout_s, clock, sleep)` uses `fcntl.flock` (NOT `lockf`, which is per-process and would hide a double boot inside one test process) or a `msvcrt.locking` non-blocking loop; on timeout it raises `LockTimeout`.
+  - `fileio.py`: `atomic_write(path, bytes)` = temp file in the same directory + `fsync` + `os.replace` + `fsync_dir` (directory fsync skipped on Windows).
+  - `fileio.py`: `open_append_fd` (`O_APPEND|O_CREAT`, 0600); `ensure_dir_0700`; `check_permissions(dir, files)` (POSIX 0700/0600 for the 5 FR-6 files incl. `node.lock`; Windows returns `unchecked`); `refuse_symlink`; `change_key(path) = (st_ino, st_mtime_ns, st_size)`.
+  - `fileio.py` is standard library only and never imports the private lock helper of `blockchain_core`.
+  - `test_accounts_layering.py`: the AST import rules of PRD §3b ("Architecture constraints"), plus a subprocess import of `node.accounts` with `fastapi`/`starlette` blocked by an import hook.
+- **Tests first:**
+  - `test_accounts_model.py`: username boundary 3/64/65; Kelvin sign and `name\n` rejected; case folding; password lengths 11/12/128/129 counted in code points (non-BMP counts as one); lone surrogate; password equals username; projection has exactly 8 keys.
+  - `test_accounts_fileio.py`: a second lock (same process, separate open) times out under a fake clock; a crashed holder (child process killed) releases the lock; `atomic_write` leaves old or new bytes, never partial (fault hook before `os.replace`); `[POSIX]` modes and symlink refusal; `[WIN]` lock loop; change key differs after `os.replace` even with `os.utime`-forced equal `mtime_ns` and the same size.
+  - `test_accounts_layering.py`: TC-AC-17.6.
+- **Verify:** `python -m pytest tests/node/test_accounts_model.py tests/node/test_accounts_fileio.py tests/node/test_accounts_layering.py -v`; then `CHECK`.
+- **Done when:** all three files pass on Windows (`[POSIX]` skipped) and in the Linux container; `LockTimeout` is raised after the injected timeout without real sleeping; the AST test fails if `node.accounts` imports `fastapi` (proved by a temporary negative fixture in the test); no module under `src/node/accounts/` imports from `node.*` other than `node.accounts.*`.
+- **Pre-review:** **security** (review §4 item 4: locking on POSIX/Windows, atomic replace + `fsync_dir`, 0700/0600, symlink refusal).
+
+### Slice 3b-2: Argon2id password hasher, hash slots and login limiter
+
+- **Wave:** 1. **Depends on:** Slice 19. **Est.:** ~120 prod lines (2–3 days).
+- **Use cases:** UC-AC-5-E2/E7/E12/E13, UC-AC-5-A4, UC-AC-6 (all flows as pure logic), UC-AC-17-A1/A3, UC-AC-25-EC4 (key `"<unknown>"`).
+- **Test cases:** closed: TC-AC-17.3 `[REAL-HASH]`, 17.5. Unit groundwork for TC-AC-6.1–6.22 and 5.17/5.27/6.9/6.17 (closed in 3b-8).
+- **Files:** `src/node/accounts/passwords.py` `[new]`, `src/node/accounts/rate_limit.py` `[new]`, `pyproject.toml`, `tests/node/test_accounts_passwords.py` `[new]`, `tests/node/test_accounts_rate_limit.py` `[new]`
+- **Changes:**
+  - `passwords.py`: `make_hasher()` = `PasswordHasher.from_parameters(argon2.profiles.RFC_9106_LOW_MEMORY)`; a `Hasher` protocol so tests can inject a cheap hasher.
+  - `passwords.py`: `HashPool(hasher, workers, slot_wait_s=2.0, clock)` = a dedicated `ThreadPoolExecutor(max_workers=workers, thread_name_prefix="argon2")` + `asyncio.Semaphore(workers)`. `acquire()` raises `HashBusy` after the injectable wait (B-9).
+  - `passwords.py`: async `hash`/`verify`/`needs_rehash`; a dummy hash computed at construction with the same parameters; `verify_or_dummy(encoded | None, password)` always performs exactly one Argon2id verification (unknown/disabled/invalid username, or a password with a lone surrogate, takes the dummy path and returns False).
+  - `rate_limit.py`: `LoginLimiter(per_username, per_ip, window_s, lockout_s, max_tracked, mono)` with two `OrderedDict` LRUs of `deque(maxlen=threshold)`. A key locks when its deque is full and `now - dq[0] < window`; the deque is cleared at lockout start; refused attempts are not counted.
+  - `rate_limit.py`: `check(user_key, ip_key) -> retry_after_s | None` (the larger value when both keys are locked, >= 1); `record_failure` returns `lockout_started` (for the `login_lockout` audit entry); `reset_username`; keys `"<invalid>"` (pattern-violating usernames) and `"<unknown>"` (no transport address, B-6).
+  - `pyproject.toml`: add `argon2-cffi>=23.1,<26` to `dependencies`; add `"node.accounts"` to `[tool.mypy] packages` (strict); register pytest markers `slow` and `compose`.
+- **Tests first:**
+  - `test_accounts_passwords.py`: TC-AC-17.3 (encoded string starts `$argon2id$`, t=3 m=65536 p=4 salt 16 hash 32, constructor call asserted); slot timeout → `HashBusy` with a fake clock; at most `workers` concurrent verifications (spy); dummy path performs exactly one verify; surrogate → dummy path, no exception; rehash detection with a weaker encoded hash.
+  - `test_accounts_rate_limit.py`: threshold 5 per username / 20 per IP; sliding window edges (W-1 and W+1 ms); deque cleared at lockout start; refused attempts do not extend the lock; `Retry-After` = max of both keys; `"<invalid>"` shared bucket; LRU bounded at `max_tracked` under 10 000 distinct usernames; `reset_username` leaves the IP counter.
+  - TC-AC-17.5 static check of `pyproject.toml` and imports.
+- **Verify:** `pip install -e .[dev]; python -m pytest tests/node/test_accounts_passwords.py tests/node/test_accounts_rate_limit.py -v`; then `CHECK`.
+- **Done when:** `pip install -e .[dev]` pulls `argon2-cffi` and `argon2-cffi-bindings`; the two test files pass; `python -m mypy` checks `node.accounts` strictly with 0 errors; `pytest --markers` lists `slow` and `compose`.
+- **Pre-review:** **security** (review §4 item 1: dummy hash, semaphore + dedicated executor, lockout re-check contract, lone surrogates).
+
+### Slice 3b-3: Request pipeline — strict JSON parser, prefix body limits, `no-store`, CORS, Bearer header parsing, `AuthConfig`, proxy-header flag
+
+- **Wave:** 2. **Depends on:** 3b-1 (`Principal`/`Role` types). **Est.:** ~185 gross / ~135 net prod lines (3–4 days); ~50 lines move from `documents.py` to `json_body.py`.
+- **Use cases:** UC-AC-18 (all), UC-AC-19-P/A1/A2/A3/E1/E4/EC2/EC4/EC5/EC6, UC-AC-25-E1/A2/EC3, UC-AC-7-E6 and UC-AC-8-E3 (header grammar), UC-AC-10-E3/E8 (401/403 mapping).
+- **Test cases:** closed: TC-AC-18.2, 18.4, 18.5(a,b), 18.8, 18.11, 19.1, 19.3, 19.5, 19.10, 25.4, 25.7. Groundwork for TC-AC-7.16, 26.2, 26.4 (closed in 3b-8/3b-9).
+- **Files:** `src/node/api/json_body.py` `[new]`, `src/node/api/documents.py`, `src/node/api/security.py` `[new]`, `src/node/body_limit.py`, `src/node/main.py`, `src/node/config.py`, `docker/entrypoint.sh`, `README.md`, `tests/node/uvicorn_helpers.py` `[new]`, `tests/node/test_json_body.py` `[new]`, `tests/node/test_auth_transport.py` `[new]`, `tests/node/test_auth_config.py` `[new]`, `tests/node/test_auth_header.py` `[new]`
+- **Changes:**
+  - **json_body.py** — `parse_strict(raw, content_type, model)` is extracted from `parse_submit_body`/`_unique_keys`/`_is_json` in `documents.py`: duplicate keys, unknown fields, wrong content type and too-deep nesting all give `422` with the existing error shape, and messages never echo the input. `documents.py` calls `parse_strict(..., SubmitRequest)`; its behaviour is unchanged (all existing documents tests stay green).
+  - **body_limit.py** — `BodyLimitMiddleware` gains `prefix_limits` (4096 bytes for `/auth/` and `/admin/`, also for unknown paths under them → `413`, not `404`). New `NoStoreMiddleware(prefixes)` adds `Cache-Control: no-store` to every response under the prefixes.
+  - **main.py** — `NoStoreMiddleware` is added AFTER `BodyLimitMiddleware` (outermost), so `413` carries `no-store`. CORS `allow_headers=["Authorization", "Content-Type"]` instead of `["*"]` (methods stay `GET`/`POST`, no credentials).
+  - **config.py** — `AuthConfig`: a nested frozen dataclass on `NodeConfig.auth` (`field(default_factory=...)`) holding `ACCOUNTS_DIR` (default `dirname(CHAIN_PATH)/accounts`) and the 8 FR-18 integers with their ranges, parsed with the existing `_strict_int` helper (so TC-AC-18.8 parity holds). An empty `ACCOUNTS_DIR` or one that exists but is not a directory → `ConfigError` naming the variable. No bypass variable exists.
+  - **security.py** — the HTTP authentication dependency, independent of the accounts service:
+    - `parse_bearer(request)`: scheme case-insensitive, exactly one space, token `^[A-Za-z0-9_-]{43}$`; more than one `Authorization` header → malformed.
+    - `Authenticator` protocol `authenticate(token) -> Principal`, raising `Unauthenticated` / `StoreUnavailable(retry_after)` / `AuditUnavailable`.
+    - `require_session(allow_must_change=False)` and `require_role(role)` read `request.app.state.authenticator` (set in 3b-7) and map errors: `401 unauthenticated` + `WWW-Authenticate: Bearer` with ONE message; `503 auth_store_unavailable` with `Retry-After` 5 or 2; `403 password_change_required`; `403 forbidden` (plus an `on_denied` hook for `authz_denied`, implemented in 3b-9).
+    - `source_ip(request)` reads only the ASGI `client`, canonical `ipaddress` form, `None` when absent.
+    - `Unauth401Counter`: one WARNING per 60 s (monotonic clock injected), never including header values.
+  - **entrypoint.sh** — adds `--no-proxy-headers`.
+  - **README.md** — new "run a node directly" command with `--workers 1 --no-proxy-headers`, plus the FR-19 TLS limitation sentence.
+  - **uvicorn_helpers.py** — starts a real uvicorn with the flags parsed from `docker/entrypoint.sh` (so the UVI tests prove the deployed command line).
+- **Tests first:**
+  - `test_json_body.py`: duplicate key, unknown field, non-JSON content type, deep nesting; a sentinel value never echoed.
+  - `test_auth_transport.py`: TC-AC-19.1 CORS preflight (`Authorization`, `Content-Type` granted; `X-Custom` not); TC-AC-19.3 4096/4097 bytes on `/auth/*`, `/admin/*`, unknown subpaths, `POST /documents` limit unchanged; TC-AC-19.5 middleware order; TC-AC-19.10 UVI chunked 1 MiB stopped near 4 KiB; TC-AC-25.4 static (entrypoint + README contain both flags); TC-AC-25.7 (`TRUSTED_PROXIES` has no effect).
+  - `test_auth_config.py`: TC-AC-18.2/18.4/18.5(a,b)/18.8/18.11.
+  - `test_auth_header.py`: header grammar matrix (`bearer`/`BEARER` accepted; no space, two spaces, 42/44 chars, `+` or `/` chars, `Basic`, two headers → `401` with one identical body); a stub authenticator raising each domain error maps to the exact status, code and headers; 401 WARNING rate-limited to 1 line per 60 s.
+- **Verify:** `python -m pytest tests/node/test_json_body.py tests/node/test_auth_transport.py tests/node/test_auth_config.py tests/node/test_auth_header.py tests/node/test_documents_submit.py tests/node/test_documents_hardening.py tests/node/test_error_envelope.py tests/node/test_compose_smoke.py -v`; then `CHECK`.
+- **Done when:** a 4097-byte body to `/auth/x` answers `413` with `Cache-Control: no-store`; a CORS preflight requesting `X-Custom` is not granted; `docker/entrypoint.sh` and `README.md` both contain `--no-proxy-headers` and `--workers 1`; `SESSION_TTL_S=59` raises `ConfigError` naming `SESSION_TTL_S`; every pre-existing documents, envelope and compose-static test passes unchanged.
+- **Pre-review:** **security** (review §4 items 2 header grammar, 7 transport) + **architect** (middleware order, `parse_strict` extraction, `app.state.authenticator` seam).
+
+### Slice 3b-4: Account store — fresh read-modify-write under `auth.lock`, atomic state change with audit rollback, session file
+
+- **Wave:** 2. **Depends on:** 3b-1. **Est.:** ~190 prod lines (3–4 days). **At threshold.** Fallback: move `SessionFile` into 3b-7 `sessions.py`.
+- **Use cases:** UC-AC-4-A1/E1/E2 (accounts part)/E6 (B-2), UC-AC-23-P/A2/E1/E2/E3/E6, UC-AC-24-P/E4/EC1, UC-AC-7-EC5, UC-AC-2-A3.
+- **Test cases:** store-level forms of TC-AC-23.1–23.5, 23.8–23.11, 24.5, 24.6, 7.20, 4.10, 4.11 (per B-2), 4.14, 4.15 (closed end-to-end in 3b-6 for the CLI and 3b-8/3b-9 for HTTP).
+- **Files:** `src/node/accounts/store.py` `[new]`, `tests/node/test_accounts_store.py` `[new]`
+- **Changes:**
+  - `AccountStore(dir, lock_timeout_s, wall_ms, mono)`.
+  - `read()`: takes `auth.lock`, reads freshly and validates (JSON object, `format_version == 1`, record schema, unique usernames). It returns `Snapshot(accounts, change_key)` or raises `StoreProblem(cause, path)`; the caller turns a problem into degraded mode — this module never decides about boot. A missing `accounts.json` in an existing directory = no accounts.
+  - `mutate(fn, audit_append)` under `auth.lock`: fresh read → `fn` → `atomic_write` → `audit_append(entry)`. If the append fails, the previous bytes are restored (or the file is removed if it was absent) and `AuditFailed` is raised. If the restore also fails, `StateUncertain` is raised (D-10). The audit appender is injected, so there is no dependency on 3b-5.
+  - Pure operations: `create_account` (rejects a taken username), `set_status` (idempotent; disable always sets `sessions_valid_after = now_ms + 1`), `reset_password` (sets `must_change = true` + bump), `change_password` (clears `must_change` + bump), `set_hash` (rehash). Each returns `(new_accounts, audit_entry_fields)`.
+  - `SessionFile.load()`: unparseable OR unknown `format_version` → ERROR + empty set (B-2). `SessionFile.save()`: atomic, node only.
+- **Tests first:** lost-update attempt (TC-AC-24.5 hook between handler start and lock: both accounts present); equal size and forced equal `mtime_ns` still reloads (7.20/24.6); fault hooks `accounts.write`, `audit.append`, `accounts.restore` → bytes identical after rollback, `StateUncertain` on double failure; unknown `format_version` in `accounts.json` → `StoreProblem`; in `sessions.json` → empty set + ERROR (B-2); idempotent disable bumps every time; `[POSIX]` written files are 0600.
+- **Verify:** `python -m pytest tests/node/test_accounts_store.py -v`; then `CHECK`.
+- **Done when:** a failing injected `audit_append` leaves `accounts.json` byte-identical (SHA-256 compared); a second writer's change survives a concurrent mutate; `sessions.json` with `format_version: 2` loads as an empty set and logs ERROR without raising.
+- **Pre-review:** **security** (review §4 item 4 store; item 3 state rollback on audit failure).
+
+### Slice 3b-5: Hash-chained audit log — append, head tracking, verify, paged read, tail repair
+
+- **Wave:** 2. **Depends on:** 3b-1. **Est.:** ~190 prod lines (3–5 days). **At threshold.** Fallback: `read_page` goes to 3b-9.
+- **Use cases:** UC-AC-14 (all; E8 at library level), UC-AC-3 (library), UC-AC-22 (library), UC-AC-13-EC1…EC10 (paging/filter semantics), UC-AC-11-EC (field rules), UC-AC-17 (no secrets in entries).
+- **Test cases:** closed at library level: TC-AC-14.1–14.3, 14.5–14.10, 14.12–14.14, 14.16–14.18, 26.5. CLI forms of section 3 and 22 close in 3b-6; 14.4/14.11 close in 3b-8/3b-9.
+- **Files:** `src/node/accounts/audit.py` `[new]`, `tests/node/test_accounts_audit.py` `[new]`
+- **Changes:**
+  - `Event` enum (15 events incl. `audit_tail_repaired`); `FIELDS` (the 17 fields); `outcome_for_status` (D-3: 2xx `accepted`, 4xx `rejected`, 5xx `error`); `make_entry(...)` with no parameter that could carry a password, token or hash. `username` on `login_failure` is kept only if it matches the pattern.
+  - `AuditLog(path, lock, wall_ms)`:
+    - `open_check()` returns `ok`, `torn_tail(line)` or `invalid_last_line(line)`, and remembers the head `seq`.
+    - `append(entry)` under `auth.lock`: re-read the head; on-disk head `seq` lower than remembered → sticky `HeadRegression` (D-5; `repair_tail` never clears it, B-5). Then `seq`/`prev_hash` (64 zeros first); `entry_hash = SHA-256(canonicalize(entry without entry_hash))`; ONE `os.write` of `canonicalize(entry) + b"\n"` on an `O_APPEND` fd + `fsync`; a short write is an error.
+  - `verify_file(path) -> VerifyResult(ok, line_no, reason)`: exact canonical bytes per line; the reasons are stable substrings (`entry_hash mismatch`, `seq gap`, `prev_hash mismatch`, `not canonical`, `torn tail`).
+  - `read_page(event, account_id, limit, offset)`: streaming, `deque(maxlen=offset+limit)`, newest first, `total` = filtered count; `account_id` matches the acting OR the target account.
+  - `repair_tail(cli_user)`: cuts only an unterminated fragment and returns `removed_bytes`; refuses a complete invalid line (`TamperedLine`); appends the `audit_tail_repaired` marker; a marker failure after truncation → `MarkerMissing`.
+- **Tests first:** edit / middle delete / reorder / insert fail and name the line; tail-suffix truncation passes (pins limitation L6); non-canonical but consistent line fails; torn tail detected by `open_check` and repaired; complete invalid last line refused; head regression sticky across `repair_tail`; every event's entry has exactly 17 keys (TC-AC-26.5); paging/filter semantics incl. `total`; the file is not read whole (spy on `read` sizes); no entry contains a sentinel password or token.
+- **Verify:** `python -m pytest tests/node/test_accounts_audit.py -v`; then `CHECK`.
+- **Done when:** `verify_file` returns `ok` for 1 000 appended entries and the exact first bad line number for each tamper fixture; after an in-place truncation below the remembered head, `append` raises `HeadRegression` and keeps raising after `repair_tail`.
+- **Pre-review:** **security** (review §4 item 3: canonical lines, torn tail, head regression, `audit-repair`, no secrets).
+
+### Slice 3b-6: Bootstrap CLI `python -m node.accounts` and compose `accounts-node1..4`
+
+- **Wave:** 3. **Depends on:** 3b-2, 3b-4, 3b-5. **Est.:** ~175 prod lines + compose YAML (3–4 days).
+- **Use cases:** UC-AC-1, UC-AC-2, UC-AC-3, UC-AC-21, UC-AC-22, UC-AC-23-A1/E3, UC-AC-17-E4/E5/EC3/EC5, UC-AC-24-E2 (CLI).
+- **Test cases:** closed: TC-AC-1.1–1.34 except 1.6 and 1.27 (node running → 3b-8); TC-AC-2.1–2.25 except 2.4, 2.6, 2.25 (→ 3b-8); TC-AC-3.1–3.21; TC-AC-21.1–21.13 (`compose`); TC-AC-22.1–22.17 except 22.15 (→ 3b-9); CLI forms of TC-AC-23.1–23.11; TC-AC-17.11.
+- **Files:** `src/node/accounts/cli.py` `[new]`, `src/node/accounts/__main__.py` `[new]`, `docker-compose.yml`, `README.md`, `tests/node/test_accounts_cli.py` `[new]`, `tests/node/test_compose_smoke.py`
+- **Changes:**
+  - `cli.main(argv, *, stdin, stdout, stderr, getpass, isatty, wall_ms, lock_timeout_s=10.0, clock)`: `ArgumentParser(allow_abbrev=False)` with `error()` overridden so it never echoes values.
+  - Subcommands `create` / `list` / `disable` / `enable` / `reset-password` / `audit-verify` / `audit-repair`.
+  - Password input: prompt twice (mismatch → 1), or `--password-stdin` (one line; empty → 1; invalid UTF-8 → 1 without echo); non-TTY without `--password-stdin` → 2.
+  - Directory resolution: `--accounts-dir`, else `ACCOUNTS_DIR`, else `dirname(CHAIN_PATH)/accounts`, else 2.
+  - State changes go through `AccountStore.mutate` with `AuditLog.append` and `cli_user` = OS user; an invalid `--username` = unknown account → exit 1; disabling the last active operator prints a warning; POSIX permission check → exit 2; Windows WARNING; exit codes 0/1/2.
+  - **docker-compose.yml** — an `x-accounts` anchor and services `accounts-node1..4` under `profiles: [accounts]`: same image, `network_mode: none`, only `nodeN-data` mounted, `ACCOUNTS_DIR=/data/accounts`, entry through `setpriv --reuid=10001 --regid=10001 --clear-groups --inh-caps=-all python -m node.accounts`, `no-new-privileges`, `cap_drop: ALL` plus SETUID/SETGID.
+  - **README.md** — first-start sequence (init → first operator → issuer accounts → start), `docker compose --profile accounts run --rm -T accounts-nodeN ... --password-stdin`, audit-repair/archive runbook, Windows `icacls` note, limitations L1–L11.
+- **Tests first:**
+  - `test_accounts_cli.py` (`CLI(unit)` + subprocess): every UC-AC-1/2/3/22 row; password-as-argv is rejected and not echoed; `--pass` rejected; a 10 s lock timeout under a fake clock → 2 (one real `slow` run, TC-AC-1.22); `list` shows no hashes; audit rollback → 2 and `accounts.json` unchanged.
+  - `test_compose_smoke.py` (static): four `accounts-nodeN` services, each mounting only its own volume, `network_mode: none`, uid 10001, profile `accounts`; no password literals (TC-AC-17.11).
+- **Verify:** `python -m pytest tests/node/test_accounts_cli.py tests/node/test_compose_smoke.py -v`; optionally `-m compose` with Docker; then `CHECK`.
+- **Done when:** `python -m node.accounts create --role operator --username op1 --password-stdin --accounts-dir <tmp>` exits 0 and `list` shows `op1` without a hash; `create --password secret...` exits 2 and stderr does not contain the value; `audit-verify` exits non-zero naming the line for each tamper fixture; with Docker `docker compose --profile accounts run --rm -T accounts-node1 create --role operator --username op1 --password-stdin` creates `/data/accounts/accounts.json` owned by uid 10001.
+- **Pre-review:** **security** (review §4 item 5: argv/abbrev/error leaks, non-TTY, exit codes, compose as uid 10001; item 3 for `audit-repair`).
+
+### Slice 3b-7: Sessions, accounts service core (auth-degraded mode), node wiring
+
+- **Wave:** 3. **Depends on:** 3b-2, 3b-3, 3b-4, 3b-5. **Est.:** ~200 prod lines (4–5 days). **At threshold.** Fallback: move the runtime re-evaluation (D-2) into 3b-8.
+- **Use cases:** UC-AC-4 (boot side), UC-AC-7 (validation rules), UC-AC-20-P/A1/A3/A4/A5/E1/E2, UC-AC-24-E1/EC2/EC3/EC4/EC5, UC-AC-18-P/A2/EC5, UC-AC-17-E3.
+- **Test cases:** closed: TC-AC-24.2, 24.4 (UVI `--workers 2`), 24.7, 24.8, 24.9, 4.16, 4.18, 4.22 `[WIN]`, 18.1, 18.3, 18.5(c,d,e), 18.10, 14.15; unit groundwork for sections 7 and 20.
+- **Files:** `src/node/accounts/sessions.py` `[new]`, `src/node/accounts/service.py` `[new]`, `src/node/accounts/__init__.py`, `src/node/context.py`, `src/node/main.py`, `tests/node/conftest.py`, `tests/node/network_helpers.py`, `tests/node/chain_factory.py`, `tests/node/test_byzantine_log_and_boot.py`, `tests/node/test_chain_state_concurrency.py`, `tests/node/test_pow.py`, `tests/node/test_pow_hardening.py`, `tests/node/test_startup_sync.py`, `tests/node/test_sync_hardening.py`, `tests/node/test_accounts_sessions.py` `[new]`, `tests/node/test_accounts_service.py` `[new]`
+- **Changes:**
+  - `sessions.py` `SessionIndex`: `issue()` (`token_urlsafe(32)`, SHA-256 hex, absolute `expires_at`, cap per account revokes the oldest, purge expired), `validate(token_hash, account, now)` (expiry, active, `created_at >= sessions_valid_after`), `revoke`, persistence via `SessionFile`.
+  - `service.py` `AccountService.open(auth_config, wall_ms, mono, hash_pool)`:
+    - create the directory (0700); take `node.lock` (raises `NodeLockTaken`); permission check or Windows WARNING (once).
+    - load the store (problem → degraded cause, ERROR with a `chmod` / `audit-verify` hint); audit `open_check`; load sessions (B-2).
+    - zero ACTIVE operators → WARNING (B-3); log the effective auth config (no secrets).
+  - Availability: `ensure_available()` per request re-evaluates the directory, permissions, change key and audit tail, and clears degraded mode without a restart (D-2), except `HeadRegression` (sticky, B-5). A double failure (D-10) clears on a fresh valid read. Corrupt at runtime → fail closed, no last-good cache.
+  - `authenticate(token)`: implements the 3b-3 `Authenticator`; store stat/reload runs on its own single-thread `auth-io` executor (never the default executor used by `ChainState`), lock wait 2 s injectable → `StoreUnavailable(2)`. `close()`.
+  - `context.py`: `NodeContext.accounts`, opened right after the chain store; `NodeLockTaken` → `BootError`; closed on every error path. New idempotent `NodeContext.close()` (accounts, then store).
+  - `main.py`: `app.state.authenticator = context.accounts`; the PbftEngine failure path and the lifespan `finally` call `context.close()` after the background tasks.
+  - Tests: `network_helpers.py` gives every cluster node its own `ACCOUNTS_DIR` (its chain files share one directory, line 257). Every `context.store.close()` on a `NodeContext` in the listed test files becomes `context.close()` (re-run `grep "store\.close\(\)"` to confirm the list).
+- **Tests first:**
+  - `test_accounts_sessions.py`: expiry exactly at `created_at + TTL` (fake wall clock); sixth session revokes the oldest; revocation by `sessions_valid_after` (+1 ms same-millisecond case); restart keeps unexpired sessions.
+  - `test_accounts_service.py`: boot matrix C1–C5 → node boots, degraded cause recorded, public GETs work; corrupt/unknown-version `sessions.json` → empty sessions, not degraded; second `build_node_context` on the same directory → `BootError` naming `node.lock`; `kill -9` releases it; `auth-io` thread name observed while `auth.lock` is held and a chain save completes (TC-AC-24.8); zero-active-operator WARNING; `chmod` fix clears degraded mode on the next call; head regression stays until a new service instance.
+- **Verify:** `python -m pytest tests/node/test_accounts_sessions.py tests/node/test_accounts_service.py -v`; then `python -m pytest tests/node -q` (all cluster and restart suites); then `CHECK`.
+- **Done when:** the full existing node suite (~1550) passes unchanged in count; two nodes in one `ACCOUNTS_DIR` → the second gets `BootError` mentioning `node.lock`; a node with an unparseable `accounts.json` serves `GET /node/info` with `200`; `authenticate` of an expired session raises `Unauthenticated`.
+- **Pre-review:** **security** (review §4 item 2: `sessions_valid_after`, cross-process reload by change key, 401/503; item 4: `node.lock`) + **architect** (context/lifespan order, dedicated executor).
+
+### Slice 3b-8: Login, logout, who-am-I, change password (`/auth/*`)
+
+- **Wave:** 4. **Depends on:** 3b-6, 3b-7. **Est.:** ~200 prod lines (4–5 days). **At threshold.** Fallback: `3b-8b` = change-password.
+- **Use cases:** UC-AC-5, UC-AC-6, UC-AC-7, UC-AC-8, UC-AC-9 (except E7/E8 surfaces), UC-AC-4 (HTTP), UC-AC-20 (auth columns), UC-AC-23-A3/E4/E5, UC-AC-24-P/A3/A4, UC-AC-25 (login parts).
+- **Test cases:** closed: TC-AC-5.1–5.36; 6.1–6.22 except 6.20 `[BLOCKED-E6]`; 7.1–7.23; 8.1–8.13; 9.2–9.17; 4.1–4.23 except 4.19 `[BLOCKED-E6]` (POST /documents and /admin columns re-asserted in 3b-9); 25.1–25.3, 25.5, 25.6, 25.8 (login part); 24.1, 24.3 `[WIN]`; 1.6, 1.27, 2.4, 2.6, 2.25, 14.4; 17.7, 17.8 and 17.9 (login/change parts); 19.2 and 19.9 (`/auth`); 20.x `/auth` columns.
+- **Files:** `src/node/accounts/service.py`, `src/node/api/auth.py` `[new]`, `src/node/main.py`, `tests/node/test_auth_login.py` `[new]`, `tests/node/test_auth_lockout.py` `[new]`, `tests/node/test_auth_sessions_http.py` `[new]`, `tests/node/test_auth_change_password.py` `[new]`, `tests/node/test_auth_degraded.py` `[new]`, `tests/node/test_auth_cross_process.py` `[new]`, `tests/node/test_auth_uvicorn.py` `[new]`
+- **Changes:**
+  - `service.login(username, password, ip)` runs in this order:
+    1. normalise the username (pattern fail → key `"<invalid>"` + dummy path);
+    2. `limiter.check` → `429 login_rate_limited` (`Retry-After`);
+    3. acquire a hash slot (`HashBusy` → `503 login_busy`, `Retry-After: 1`) and re-check the limiter;
+    4. fresh read, then `verify_or_dummy`;
+    5. on failure: `record_failure`, best-effort `login_failure` entry (+ `login_lockout` once), uniform `401 invalid_credentials`;
+    6. on success: reset the username counter, rehash (a failure only logs a WARNING), issue and persist the session (failure → `503 auth_store_unavailable`, `Retry-After: 5`), then `login_success` fails closed (discard the session, D-6).
+  - `logout`: always revokes in memory; a persist failure → `503`; best-effort audit entry.
+  - `me`.
+  - `change_password(principal, current, new)`: a wrong current password counts for the username and the IP, is audited `login_failure`/`invalid_current_password` and returns `403`; a locked key → `429`; policy check, equal → `422`; atomic `mutate` + `password_changed`; revokes all sessions.
+  - `auth.py`: `POST /auth/login` (`parse_strict` on the raw body); `POST /auth/logout` (`204`); `GET /auth/me`; `POST /auth/change-password` (`Depends(require_session(allow_must_change=True))`, then `parse_strict`). No route declares a body parameter. Login ignores `Authorization`.
+  - `main.py`: include the auth router.
+- **Tests first:** the section 5–9 rows above — uniform `401` bodies; a timing test of ≥20 samples (`slow`, `[REAL-HASH]`); lockout, sliding window and `Retry-After` with `MONO`; concurrent logins vs slots via `ASGITransport` (overshoot ≤ 2); must-change matrix; cross-process CLI disable/reset seen on the next request; degraded matrix for `/auth/*`; UVI `X-Forwarded-For`/`X-Real-IP`/`Forwarded` ignored and audit `source_ip` = transport address; ASGI scope without `client` → key `"<unknown>"`, `source_ip` null, no `500`.
+- **Verify:** `python -m pytest tests/node -k "auth_" -v`; then `python -m pytest -m slow tests/node/test_auth_login.py`; then `CHECK`.
+- **Done when:** login with correct credentials returns `200`, a 43-character token, `expires_in_s == SESSION_TTL_S` and `no-store`; unknown user, wrong password, disabled account and malformed username return byte-identical `401` bodies; the 6th failure for one username returns `429` even with the correct password; a CLI `disable` makes the token `401` on the next `GET /auth/me` without a restart; `login_success` audit fault → `503` and the returned session count is unchanged.
+- **Pre-review:** **security** (review §4 item 1: uniform response/timing, lockout re-check after slot; item 2: 401/503 ordering).
+
+### Slice 3b-9: Admin endpoints, `POST /documents` authorization + issuance audit, migration of existing tests (Epic 3b gate)
+
+- **Wave:** 5. **Depends on:** 3b-8. **Est.:** ~200 prod lines (5–6 days incl. test migration). **At threshold.** Fallback: `3b-9a` documents gate + audit + migration / `3b-9b` admin.
+- **Use cases:** UC-AC-10, UC-AC-11, UC-AC-12, UC-AC-13, UC-AC-15, UC-AC-16, UC-AC-9-E7/E8, UC-AC-20 (remaining columns), UC-AC-23 (HTTP), UC-AC-24-E4/EC1 (HTTP), UC-AC-19-E1/E2/E4.
+- **Test cases:** closed: TC-AC-10.1–10.23; 11.1–11.22; 12.1–12.30; 13.1–13.17; 15.1–15.16; 16.1–16.9 except 16.3 `[BLOCKED-E6]`; 9.1; 14.11; 22.15; 18.6; 18.9; 19.2, 19.6–19.9 (`/admin`); 20.1–20.13 (remaining columns); HTTP forms of 23.1–23.11; 24.5; 24.6; 17.1, 17.2, 17.4, 17.10; 25.8 (issuance part); 26.1–26.4, 26.6, 26.8. With this slice every non-blocked TC-AC row except manual 26.7 (→ D3b) is implemented.
+- **Files:** `src/node/accounts/service.py`, `src/node/api/admin.py` `[new]`, `src/node/api/documents.py`, `src/node/main.py`, `tests/node/auth_helpers.py` `[new]`, `tests/node/test_admin_accounts.py` `[new]`, `tests/node/test_admin_audit.py` `[new]`, `tests/node/test_documents_auth.py` `[new]`, `tests/node/test_documents_audit.py` `[new]`, `tests/node/test_auth_surfaces.py` `[new]`, `tests/node/network_helpers.py`, `tests/node/test_app_hardening.py`, `tests/node/test_documents_hardening.py`, `tests/node/test_documents_submit.py`, `tests/node/test_forward_mapping.py`, `tests/node/test_forward_record.py`, `tests/node/test_metrics.py`, `tests/node/test_pow.py`, `tests/node/test_startup_sync.py`, `tests/node/test_compose_smoke.py`
+- **Changes:**
+  - **documents.py** — `submit_document` gains `principal = Depends(require_role("issuer"))`, so authentication runs before the body is read. Order per FR-13:
+    1. `parse_strict` + `validate_metadata_size` (moved BEFORE the readiness check, D-1);
+    2. `await accounts.audit_issue_requested(...)` on `auth-io` (failure → `503 audit_unavailable`, `Retry-After: 5`, nothing signed);
+    3. the existing readiness / `submission_lock` / sign / queue / forward code, unchanged and moved into an inner function;
+    4. a `try/finally` writing `issue_result` with the status and `error_code` of every `ApiError`, and `500`/`error` for an unhandled exception (D-4).
+
+    Appends stay OUTSIDE `submission_lock` (no `await` inside the lock). No account data enters `DocumentRecord`/`metadata`.
+  - **admin.py** — routes:
+    - `POST /admin/accounts` (`{username, password}`, `extra=forbid` so a `role` field → `422`; creates an issuer with `must_change = true`; hash slot; `409 username_taken`; `201` account object);
+    - `GET /admin/accounts` (default `limit = min(100, MAX_PAGE_SIZE)`, explicit `> MAX_PAGE_SIZE` → `422`, B-4);
+    - `POST /admin/accounts/{account_id}/disable|enable|reset-password` (UUID → else `422`; operator target → `403 operator_account_protected` + `authz_denied` with `target_account_id`; `404`; idempotent `200`);
+    - `GET /admin/audit` (`event` enum, `account_id` UUID, default `limit = min(50, MAX_PAGE_SIZE)`, `> MAX` → `422`, `read_page` on `auth-io`, `503 audit_unavailable`).
+
+    Each route runs operator role → then `parse_strict`. No route declares a body parameter.
+  - **service.py** — admin wrappers over `AccountStore.mutate` (acting operator fields, `cli_user = null`), the `authz_denied` hook for `security.py`, and the issuance audit helpers.
+  - **main.py** — include the admin router.
+  - **Migration** — `auth_helpers.py` (`provision_account(accounts_dir, role)` through `AccountStore` with the cheap hasher, `login(client)`, `bearer(token)`). Every listed test that posts `/documents` sends an issuer token. Cluster issuance in `network_helpers.py` logs in per node. The live compose smoke provisions `issuer` on `node2` through `accounts-node2` and logs in. Grep `tests/node` for invalid-body-on-not-ready assertions (B-1).
+- **Tests first:** the sections 10–13 and 15–16 rows; an evaluation-order matrix (TC-AC-26.3); every protected route → identical `401` (26.2); route-table AST test: no body parameter (26.1); error envelope and `Retry-After` table (26.4); an audit fault on `issue_requested` → `503` with mempool and chain unchanged; a spy proves no audit `await` while `submission_lock` is held; a PBFT4 in-process issuance at a non-primary finalizes on all four nodes; public GETs identical with and without `Authorization`; peer register, WS link and `forward_record` need no session and reject session-only callers; block and `GET /documents/{hash}` contain no username or `account_id`; golden path (26.6); platform-marker scan (26.8).
+- **Verify:** `python -m pytest tests/node -q`; then `python -m pytest -m "slow or compose" tests/node` (Docker present); then `CHECK`; then `docker compose --profile init run --rm init; docker compose --profile accounts run --rm -T accounts-node2 create --role issuer --username reg1 --password-stdin; docker compose up -d; python -m pytest tests/node/test_compose_smoke.py -v; docker compose down -v`.
+- **Done when:**
+  - `POST /documents` with no header, a malformed header, an unknown, expired or revoked token → `401` + `WWW-Authenticate: Bearer`; operator token → `403 forbidden`; issuer token + invalid body on a not-ready node → `422`;
+  - each post-validation outcome (`202`, `409`, `mempool_full`, `chain_invalid`, `no_primary`, readiness `503`, forward codes) writes exactly one `issue_requested` + `issue_result` pair with matching `request_id`;
+  - `POST /admin/accounts` with `role` → `422`; an action on an operator → `403 operator_account_protected`;
+  - the full suite and the live compose smoke (PBFT) pass;
+  - every PRD §3b acceptance box except the Epic 4 SPA box and the Documentation box is re-checked and ticked here.
+
+  **Epic 3b code is done when this slice is green.**
+- **Pre-review:** **security** (review §4 item 3: fail-closed before signing, outside `submission_lock`; item 6: privilege escalation) + **architect** (`POST /documents` order change D-1, forward mapping unchanged).
+
+### D3b (Deliverable, not a TDD slice): Epic 3b documentation sync
+
+- **Wave:** 6. **Depends on:** 3b-9 (code merged and reviewed; the CHANGELOG entry is written by `/merge-ready`, not here). **Est.:** ~1 week.
+- **Use cases / TCs:** TC-AC-26.7 (manual demo walk-through), TC-AC-19.4 (manual README check); QA §28 closure.
+- **Files and what to change** (every edit must match the code as built; run the grep sweep before and after):
+  1. **`docs/srs.md`.** Line 22 out-of-scope list: replace «облікові записи користувачів (див. п. 6.2)» with «облікові записи власників документів і верифікаторів». Item 6.2 first bullet «Облікові записи та OIDC» (line 223): staff accounts (`issuer`, `operator`) live on the institution's node; no OAuth/OIDC/JWT; verification stays account-free. SRS-FUN-32/34 (lines 88/90): Bearer issuer session, new codes, check order D-1. SRS-FUN-50: login (Epic 4). New SRS-FUN-71+ (login, sessions, lockout, roles, CLI, audit log, degraded mode, admin API) and SRS-NFR-SEC-10+ (Argon2id RFC 9106 low-memory, no secrets in logs, 0600/0700, `--no-proxy-headers`, `--workers 1`). Traceability table and version note. Grep: `обліков|OIDC|JWT|автентифікац|POST /documents|SRS-FUN-3[2-4]|6\.2`.
+  2. **`docs/PRD.md`.** Tick the §3b acceptance boxes proven by tests. Apply B-2 (FR-6 last sentence, FR-22 and Schema "Format versions" sentence: `sessions.json` → empty set, never degraded), B-4 (FR-15.5 and Affected endpoints: omitted `limit`), B-5 (FR-15.3, FR-22), B-6 (FR-10 `"<unknown>"`), B-9 (NFR testability). Version note v2.4; Epic Dependency Order marks Epic 3b done; Cross-Reference Summary. Grep: `format_version|degraded|default .?limit|<invalid>|v2\.3`.
+  3. **`docs/use-cases/issuer_operator_accounts_use_cases.md`.** UC-AC-4-E2 (sessions part, B-2); UC-AC-4 step 5 "no ACTIVE operator" (B-3); UC-AC-12-E9/UC-AC-13-E5 omitted `limit` (B-4); UC-AC-14-E8 / UC-AC-22 (`audit-repair` does not clear regression, B-5); UC-AC-25-EC4 (B-6); traceability table FR numbers → PRD v2.4 (QA §28.14); "Derived details" marked accepted. Other UC files: `consensus_network_use_cases.md` (`POST /documents` error lists gain 401/403/503 auth codes and the D-1 order note); `web_interface_use_cases.md` (only if a statement contradicts login; Epic 4 owns the UI scenarios). Grep: `POST /documents|no user|without (an )?account|422.*503`.
+  4. **`docs/qa/issuer_operator_accounts_test_cases.md`.** §28 items 1–14 marked "Resolved 2026-12-08: …"; TC-AC-4.11(b) expected result per B-2; TC-AC-4.18 per B-3; new rows appended for the omitted-`limit` defaults (B-4) at the end of sections 12 and 13; TC-AC-14.11 per B-5; TC-AC-25.8 per B-6; §27.3 totals recounted. `docs/qa/consensus_network_test_cases.md`: CN rows that post `/documents` note the issuer session and D-1. `docs/qa/nfr_operations_test_cases.md`: OWASP API1/API2/API5 rows cite Epic 3b. `docs/qa/web_interface_test_cases.md`: only if contradicted.
+  5. **`docs/api/openapi.yaml`.** Lines 18 and 35 (`security: []` and the comment that no user authentication exists): add `components.securitySchemes.bearerAuth` (http, bearer) and `security: [{bearerAuth: []}]` on `POST /documents`, `/auth/logout`, `/auth/me`, `/auth/change-password`, every `/admin/*` path; add the 9 new operations; add the 11 new error codes; add `401`/`403`/`503` responses with the `WWW-Authenticate`, `Retry-After` and `Cache-Control` headers. Public GETs keep `security: []`.
+  6. **`docs/2_design.md`.**
+     - 2.4.1 (lines 434–444): authentication model with accounts, sessions and Argon2id; **R-1 closed**.
+     - 2.4.2 BFLA paragraph (line 449): `POST /documents` is now gated by the `issuer` role and `/admin/*` by the `operator` role.
+     - 2.4.4: login lockout. 2.4.6: accounts files, perms, no secrets. 2.4.7: CORS narrowing, `no-store`, `--no-proxy-headers`.
+     - 2.4.9 OWASP table (line 506 API2; also API1, API5).
+     - 2.5.2: operations count. 2.5.3 (lines 574–583): delete «Код 401 не використовується». 2.5.4: error catalogue +11 codes.
+     - 2.5.6 route matrix: 9 new routes with role columns. 2.5.7 data flows: login flow; issuance flow with the audit pair.
+     - 2.6.1 diagram (Node operator actor, «Увійти» for Емітент and Оператор). 2.6.2 UC-01 step 2 (line 729 «облікового запису не потрібно»).
+     - 2.7.1/2.7.2/2.7.3: `accounts.json`, `sessions.json`, `audit.log` entities and ERD.
+     - 2.8.5 (line 1493 «6 операцій, 29 кодів помилок» → recount). 2.8.6 risk table (line 1525 R-1 → closed; line 1534 row 7). Conclusions (line 1542 and «Висновки до розділу 2»).
+
+     Grep: `R-1|автентифікац|401|облікового запису не потрібно|6 операцій|29 кодів|BFLA|API2|API5|allow_headers`.
+  7. **`docs/3_implementation.md`.** Currently a one-line stub. Add the Epic 3b subsection (Ukrainian): `node.accounts` module map, boot integration and auth-degraded mode, the `POST /documents` order with the audit pair, CLI, compose services, test counts by level, limitations L1–L11.
+  8. **`docs/uml/use-case-model.modelio.zip` + `docs/uml/use-case-diagram.png`.** Rebuild with the Modelio Jython batch script (project memory: Cyrillic only as escape sequences, `project.getModel()[0]`, `createUseCaseDependency` + stereotype for include, system boundary as a drawing rectangle, `GProject.getProject(pkg).save(NullProgress())`, export `dh.saveInFile("PNG", path, 20)`). Add the actor «Оператор вузла»; the use cases «Увійти в систему» (Емітент, Оператор), «Керувати обліковими записами емітентів», «Переглянути журнал аудиту»; «Видати документ» `<<include>>` «Увійти в систему». «Відвідувач SPA» / UC-02 stay without login.
+  9. **`README.md` (root) and `docs/README.md`.** Re-check the 3b-3/3b-6/3b-9 sections against the final commands; the issuance `curl` example (around line 73) gains the login step and the `Authorization` header; `docs/README.md` links the new UC, QA, review and plan section.
+  10. **Obsidian vault `F2_Diploma_Yakymiv_DR/`.**
+      - `00-Dashboard.md`: status, risks (R-1 closed).
+      - `01-Passport.md`: scope.
+      - `02-Artifact-Repository.md`: new artifacts (PRD §3b, UC, QA, review, plan section, code paths).
+      - `03-Calendar-Plan.md` and `Calendar-Plan/Етап-*.md`: insert the Epic 3b stage before Epic 4.
+      - `05-AI-Insights.md`: append a dated "Епік 3b" log entry. The existing log entries are history and are NOT rewritten; rows that now contradict the code (around lines 320, 376, 444, 567, 568, 741, 765, 791) get an inline note «переглянуто 2026-12-08: див. Епік 3b».
+      - `07-Scientific-Apparatus.md` (1 hit) and `09-Domain-Analysis.md`: check that no statement claims the prototype has no authentication.
+      - `AI-Logs/LR*-draft-v0.1.md`: frozen drafts, not edited.
+
+      Grep: `R-1|автентифікац|обліков|JWT|OIDC|POST /documents|401`.
+- **Global grep sweep (must return no stale hit outside history/log files):** `R-1` (must be qualified "closed"), `no user authentication`, `без автентифікації`, `не має облікових записів`, `Код 401 не використовується`, `облікового запису не потрібно`, `allow_headers=\["\*"\]`, `security: \[\]` on non-public operations, `POST /documents` descriptions lacking the Bearer requirement — across `docs/**`, `README.md`, `F2_Diploma_Yakymiv_DR/**` (excluding `AI-Logs/`).
+- **Verify:** the grep sweep above; `npx markdownlint-cli2@0.24.2 "docs/**/*.md" "README.md"` (the same version as the CI Docs Quality Gate); OpenAPI lint if available; a manual README demo walk-through (TC-AC-26.7, 19.4).
+- **Done when:** every grep pattern above returns only history/log lines or "closed" qualifications; markdownlint passes; the SRS contains new SRS-FUN-71+ and SRS-NFR-SEC-10+ items and 6.2 no longer says the system has no accounts; `docs/2_design.md` marks R-1 closed in 2.4.1 and in the 2.8.6 risk table; the PNG shows the «Оператор вузла» actor and «Увійти в систему»; QA §28 has a resolution for every item; PRD v2.4 ticks every §3b box proven by tests (the Epic 4 SPA box stays open).
+- **Pre-review:** none.
+
+### Epic 3b acceptance criteria
+
+- [ ] Every PRD §3b acceptance box is ticked except the Epic 4 SPA box (owned by Slices 20–21); the Documentation box is ticked by D3b.
+- [ ] All 460 TC-AC rows are implemented as tests or manual checks; P0 and P1 are green on Windows (POSIX rows skipped) and in Linux CI/container (POSIX rows run); only `[BLOCKED-E6]` 4.19, 6.20, 16.3 are skipped, with a reason string.
+- [ ] The existing Epic 1–3 suite passes with the same or a higher test count; the cluster and restart tests use a per-node `ACCOUNTS_DIR` and `NodeContext.close()`.
+- [ ] `python -m mypy` is strict-clean for `blockchain_core` AND `node.accounts`; ruff check and format are clean.
+- [ ] `blockchain_core` is unchanged (`git diff --stat src/blockchain_core` empty for the epic); the AST layering test is green.
+- [ ] The 4-node compose demo (PBFT): accounts provisioned through `accounts-node2`, login, issue at `node2`, verify at `node3` without an account, audit visible only on `node2`.
+- [ ] The D3b grep sweep is clean and markdownlint is green.
+
+---
+
 ### Slice 20: React app scaffold, API client, node selector, consensus-mode badge
 
-- **Epic:** 4. **Depends on:** Slice 19. **Est.:** ~1 week.
+- **Epic:** 4. **Depends on:** Slice 19, Slice 3b-9 (Epic 3b gate; the Issue page logs in). **Est.:** ~1 week.
 - **Use cases:** E4-UC-9 (+E1, EC1, EC2); node-selection plumbing for E4-UC-8.
 - **Test cases:** WI-TC-9.1…9.5.
 - **Files:** `web/package.json` `[new]`, `web/vite.config.ts` `[new]`, `web/src/main.tsx` `[new]`, `web/src/App.tsx` `[new]`, `web/src/api/client.ts` `[new]`, `web/src/api/types.ts` `[new]`, `web/src/state/nodeSelection.ts` `[new]`, `web/src/components/ConsensusModeBadge.tsx` `[new]`, `web/src/__tests__/ConsensusModeBadge.test.tsx` `[new]`
@@ -570,7 +874,7 @@ Not a numbered slice: a cross-cutting pass over Epics 2–3 as built (Slices 2�
 
 ### Slice 24: Attacker component/image scaffold + attack-run results recorder
 
-- **Epic:** 5. **Depends on:** Slice 19 (network) — can be started before or alongside Epic 4. **Est.:** ~1 week.
+- **Epic:** 5. **Depends on:** Slice 19 (network), Slice 3b-9 (Epic 3b gate; attack scenarios call `POST /documents` and must log in as an issuer) — can be started before or alongside Epic 4. **Est.:** ~1 week.
 - **Use cases:** E5-UC-1-A (separate attacker image), E5-UC-6 (+E1, EC1).
 - **Test cases:** AT-TC-1.3, AT-TC-6.1, 6.2, 6.3.
 - **Files:** `attacks/__init__.py` `[new]`, `attacks/attacker_node/__init__.py` `[new]`, `attacks/attacker_node/overrides.py` `[new]`, `attacks/harness/__init__.py` `[new]`, `attacks/harness/recorder.py` `[new]`, `docker/attacker.Dockerfile` `[new]`, `docker-compose.yml` (extend — an `attacker` service profile), `results/attack_runs.csv` `[new]`, `tests/attacks/test_recorder.py` `[new]`, `tests/attacks/test_attacker_separation.py` `[new]`
@@ -804,6 +1108,7 @@ Conflicts and open points found while merging the tech-lead review (planner text
 9. **Slice 15 addition (gap G5):** the single FR-25 validation entry point is named `src/node/validation_gateway.py` `[new]` in Slice 15; the planner proposed the name as an example, so the architect may adjust it.
 10. **Old Epic 5 sentence:** the old Slice 32 sentence that Epic 5 findings must state that attackers hold CA-signed certificates now lives in D2 (NF-TC-29.17) instead of Slice 32a.
 11. **Topology decision (approved 2026-11-06, PRD v2.1):** exactly one validator node per institution (demo n = 4, f = 1; further same-institution nodes are non-validator peers); each institution has its own issuer identity and key (`issuer1…issuer4` ↔ `node1…node4`); a node signs only with its own institution's `IssuerKeyPair`, while `IssuerRegistry` is network-wide and blocks may mix issuers. `IssuerRegistry` entries gain an optional `name` (default `issuer_id`), exposed as `issuer_name` by `GET /documents/{hash}` and in the Verify UI. The registry change is folded into Slice 13 as an additive one-file amendment because Slice 10 is done. The former "single shared demo issuer" simplification is removed. Affected: Slices 13, 17b, 19, 20, 22, 27; section 4; section 7. "Non-primary node" in the T6 demo means "not the current PBFT primary"; a non-validator peer cannot forward (Slice 17b answers `not_validator`). Architect review round (same day) added, by user decision: hash capture by an insider institution is a documented limitation, not mitigated; `GET /node/info` exposes `issuer_id` and `issuer_name`; the tamper demo shows self-healing via peer sync. Defaults applied: bounded startup sync (`STARTUP_SYNC_TIMEOUT_S`), `INIT_CHAIN` first start only, `issuer_name` unique and at most 100 characters, demo flood from a container. CN-TC-MI.1/MI.2 map to the already-built Slice 10 boot tests, CN-TC-MI.10 to Slice 17b.
+12. **Epic 3b (2026-12-08).** Planned from PRD §3b v2.3, UC-AC-1…25, the architecture review and 460 TC-AC rows; binding answers B-1…B-9 to QA §28 recorded in the Epic 3b header and propagated to PRD/UC/QA by D3b. Plan text of Slices 20–21 (Issue page, client) predates PRD Epic 4 FR-8 (login screen, 401/403 handling) and must be amended when Epic 4 is bootstrapped.
 
 ---
 
@@ -845,6 +1150,7 @@ Conflicts and open points found while merging the tech-lead review (planner text
 - [ ] REST and WebSocket traffic requires TLS 1.3; TLS 1.2 is refused (Slices 32a, 32b; NFR-SEC2).
 - [ ] Node containers run as non-root, snapshots run every 60 min, CI is green with core coverage ≥80 % and Trivy 0 CRITICAL (Slices 33a, 33b; NFR-I1/I2/I3/M1).
 - [ ] `docs/results/nfr_report.md` reports a measured pass/fail for NFR-P1…P5, S1, S2, R1, R2 against Table 1.5 targets, honestly including any misses (Slices 34, 35a, 35b).
+- [ ] Issuance requires a logged-in issuer account on the institution's own node (Argon2id, opaque Bearer sessions, lockout, local hash-chained audit log); verification and node-to-node channels stay account-free; no staff data on-chain; risk R-1 closed (PRD §3b; Slices 3b-1…3b-9, D3b).
 
 ---
 
@@ -874,11 +1180,21 @@ Conflicts and open points found while merging the tech-lead review (planner text
 | 18 | PBFT view-change + fault classification | 17 |
 | 17b | `forward_record` channel (non-primary → primary) | 13, 16a, 17, 18 |
 | 19 | docker compose network (**Epic 3 gate**) | 17b |
-| 20 | React scaffold + badge | 19 |
+| 3b-1 | Accounts model + file primitives | 19 |
+| 3b-2 | Argon2id hasher + login limiter (+ argon2-cffi) | 19 |
+| 3b-3 | Request pipeline: strict parser, prefix limits, no-store, CORS, Bearer parsing, AuthConfig | 3b-1 |
+| 3b-4 | Account store + session file | 3b-1 |
+| 3b-5 | Audit log | 3b-1 |
+| 3b-6 | CLI + compose accounts services | 3b-2, 3b-4, 3b-5 |
+| 3b-7 | Sessions + service core + node wiring | 3b-2, 3b-3, 3b-4, 3b-5 |
+| 3b-8 | /auth endpoints | 3b-6, 3b-7 |
+| 3b-9 | /admin + POST /documents gate + audit (**Epic 3b gate**) | 3b-8 |
+| D3b | Epic 3b doc sync | 3b-9 |
+| 20 | React scaffold + badge | 19, 3b-9 |
 | 21 | Issue page | 20 |
 | 22 | Verify page | 21 |
 | 23 | Chain visualization (**Epic 4 gate**) | 22 |
-| 24 | Attacker image + results recorder | 19 |
+| 24 | Attacker image + results recorder | 19, 3b-9 |
 | 25 | Sybil vs. PoW | 24 |
 | 26 | Sybil vs. PBFT | 25 |
 | 27 | Tampering — store mutation | 24 (+9) |
@@ -896,7 +1212,7 @@ Conflicts and open points found while merging the tech-lead review (planner text
 | 35b | Scale/fault/recovery + headline re-run + `nfr_report.md` (**Epic 6 gate**) | 33a, 33b, 35a |
 | D2 | Findings summary | 29, 32b (35b optional) |
 
-Dependency check: the Kahn order 12 → 13 → 14 → 15 → 16a → 16b → 17 → 18 → 17b → 19 → (20–29) → 34 → 30 → 31a → 31b → 32a → 32b → 33a → 33b → 35a → 35b → D2 has no back-edges; every slice depends only on slices above it in the table. Slice 34 depends only on 9, 11 and 14, so it can be started right after Slice 14 (indicative, non-headline rows).
+Dependency check: the Kahn order 12 → 13 → 14 → 15 → 16a → 16b → 17 → 18 → 17b → 19 → 3b-1 → 3b-2 → 3b-3 → 3b-4 → 3b-5 → 3b-6 → 3b-7 → 3b-8 → 3b-9 → D3b → (20–29) → 34 → 30 → 31a → 31b → 32a → 32b → 33a → 33b → 35a → 35b → D2 has no back-edges; every slice depends only on slices above it in the table. Slice 34 depends only on 9, 11 and 14, so it can be started right after Slice 14 (indicative, non-headline rows).
 
 ### NFR traceability (Chapter 1, Table 1.5 → plan)
 
@@ -924,9 +1240,9 @@ Dependency check: the Kahn order 12 → 13 → 14 → 15 → 16a → 16b → 17 
 **Optional interleaving (solo, for variety or to unblock writing):**
 
 - D1 can be written at any time before the thesis text is finalized; only its *design justifications* need to precede Slices 1–7 conceptually.
-- Slices 24–28 (Epic 5) depend on Slice 19, **not** on Epic 4. If you want attack results early for the thesis, run Epic 5 before Epic 4.
+- Slices 24–28 (Epic 5) depend on Slice 19 and the Epic 3b gate (3b-9), **not** on Epic 4. If you want attack results early for the thesis, run Epic 5 before Epic 4.
 - Slice 27 (store tampering) only needs Slices 9 + 24; it can be done immediately after the network exists, well before the Sybil work.
-- Slice 20 (React scaffold) can be started as soon as Slice 11 exists if you want the badge and node selector working against a single node before the full network.
+- Slice 20 (React scaffold) can be started as soon as Slice 11 exists if you want the badge and node selector working against a single node before the full network (its Issue page login needs 3b-8/3b-9).
 
 ---
 
@@ -935,6 +1251,8 @@ Dependency check: the Kahn order 12 → 13 → 14 → 15 → 16a → 16b → 17 
 **Existing files extended:** `README.md`, `.gitignore` (Slices 1, 30, 32a), `docker-compose.yml` (created in Slice 19, extended in Slices 24, 30, 32b, 33a, 33b; `docker-compose.bench.yml` and `docker-compose.scale.yml` are separate overrides in 35a/35b), `docs/research/epic1_blockchain_comparison.md` (created in D1, extended in Slice 9).
 
 **Epic 6 extensions of files created by earlier slices:** `src/node/{metrics,errors,main,config,sync,mempool,forwarding,validity_cache,chain_state}.py`, `src/node/api/{metrics,documents}.py`, `src/node/network/{ws_pbft,connection_manager}.py`, `src/node/consensus/{pow,pbft/engine}.py` and `src/node/validity_cache.py` (via `ChainState`, introduced in Slice 16a; `src/node/validation_gateway.py`, introduced in Slice 15, is wrapped by Slice 30), `src/node/peers/registry.py`, `web/src/api/client.ts`, `docker/node.Dockerfile`, `docker/attacker.Dockerfile`, `docker/prometheus.yml`, `docker/certs/gen_dev_certs.py`, `tests/node/test_compose_smoke.py`, `tests/node/test_forward_record.py`, `attacks/harness/*`, `pyproject.toml`, `README.md`; new top-level: `.env.example` (Grafana password, never committed with real values), cert/key init service, `tests/benchmarks/`, `tests/infra/`, `tests/docs/`, `tests/test_layering.py`, `benchmarks/` (incl. `targets.py`, `fixtures.py`, `check_headline.py`).
+
+**Epic 3b extensions of existing files:** `src/node/{config,context,main,body_limit}.py`, `src/node/api/documents.py`, `docker/entrypoint.sh`, `docker-compose.yml`, `pyproject.toml` (argon2-cffi, mypy `node.accounts`, pytest markers), `README.md`; `tests/node/{conftest,network_helpers,chain_factory}.py` and the Epic 3 test files that post `/documents` or close a `NodeContext` (Slices 3b-7, 3b-9); docs updated by D3b: `docs/{srs,PRD,2_design,3_implementation,README}.md`, `docs/api/openapi.yaml`, `docs/use-cases/*`, `docs/qa/*`, `docs/uml/*`, `F2_Diploma_Yakymiv_DR/*`.
 
 **All other paths listed in section 2 are new**, created by the slice that first names them. `src/blockchain_core/` and `tests/` currently exist locally as untracked work-in-progress for Slices 1+; no `src/node/` code exists yet.
 
@@ -954,7 +1272,7 @@ Dependency check: the Kahn order 12 → 13 → 14 → 15 → 16a → 16b → 17 
 | **Attacker logic leaking into the honest node** | Violates PRD §5 acceptance (M-13) and contaminates every measurement. | Slice 24. | Separate image/Dockerfile/compose service; repo scan test (AT-TC-1.3). **Architect pre-review.** |
 | **Difficulty change against an old chain** | Looks like a bug; actually by-design. | Slices 7, 8, 14, 25. | Documented in BC-TC-8.10; changing difficulty requires a fresh chain on every node. |
 | **Scope creep from IPFS** | Time lost on an explicitly optional item. | Any. | IPFS is out of scope by PRD decision; `ipfs_cid` stays an optional, defaulted-absent field (BC-TC-1.3) and must never block an acceptance criterion. |
-| **Data sensitivity** | Low. `DocumentRecord.metadata` should carry non-PII identifiers where possible and is size-capped server-side. No user authentication exists — a deliberate, documented prototype scope reduction (PRD §4 NFR). | — | — |
+| **Data sensitivity** | Low. `DocumentRecord.metadata` should carry non-PII identifiers where possible and is size-capped server-side. Staff accounts (Epic 3b) add personal data (usernames, source IPs) in the node-local audit log; never on-chain (FR-16); retention is the institution's procedure. | — | — |
 | **Persistence/schema changes** | Chain store format changes after data exists force a chain reset. | Slice 8. | Freeze the store contract in Slice 8 behind an interface; the demo network is disposable, so a reset is always acceptable. |
 | **NFR targets missed on a single dev host** | p95 ≤200 ms @200 RPS, 1 000-block sync ≤30 s, or 10 000-block validation ≤5 s may fail on a laptop with 4–10 containers sharing cores. | Slices 34–35b. | Measure early (Slice 34 right after Slice 14, before hardening) so optimisation has time; record misses honestly in `nfr_report.md` rather than editing targets. |
 | **TLS complicates the attack harness** | Attackers must hold CA-signed server certs or Epic 5 measures TLS admission instead of consensus resistance. | Slices 24, 32a, 32b. | Cert generator also issues attacker certs; Slice 32b re-runs the smoke test with TLS; findings state the insider threat model. |
@@ -964,6 +1282,13 @@ Dependency check: the Kahn order 12 → 13 → 14 → 15 → 16a → 16b → 17 
 | **Cross-slice artifacts drift** (OWASP checklist, fail-fast config matrix, compose static checks) | A row cites a control or test that does not exist yet, or a new key ships unvalidated. | 31a, 31b, 32a, 32b, 33a, 33b. | Each slice extends only its own rows. The dangling-reference check (NF-TC-5.5) runs from 31b. The fail-fast matrix fails on any config key without a row. |
 | **Docker-dependent tests vs CI** | Stack, key-isolation and `id -u` tests are skipped silently, so I1/SEC2 evidence is unverified. | 30, 32b, 33a, 35b. | `@pytest.mark.docker`; a separate CI `image`/compose job runs them while static compose checks run everywhere. NF-TC-13.11 asserts no gate is skipped. |
 | **`ChainState` retrofit regressions** | Slice 14/15 append paths break when moved behind the lock. | 16a. | 16a re-runs the Slice 14/15 suites in its Verify, and the single-owner static check (CN-TC-17.11/17.12) guards later slices. |
+| **Credential and token leakage** | Passwords/tokens in logs, CLI argv, error echo or responses. | 3b-2, 3b-3, 3b-6, 3b-8, 3b-9. | Bodies and Authorization never logged; argparse error override; TC-AC-17.x scans; **security pre-review** on all five. |
+| **Shared accounts directory in tests** | `network_helpers` puts every cluster node's chain in one directory → default `ACCOUNTS_DIR` shared → `node.lock` BootError breaks every cluster test. | 3b-7. | Per-node `ACCOUNTS_DIR` in `network_helpers.py`; `NodeContext.close()` replaces `context.store.close()` at the 20 grep hits. |
+| **In-process lock semantics** | `fcntl.lockf` is per-process: a second boot in the same test process would not see `node.lock`. | 3b-1. | Use `fcntl.flock` (per open file description) and `msvcrt.locking`; test a double boot in one process. |
+| **POST /documents order change** | D-1 (422 before readiness 503) and the audit fsync change Epic 3 behaviour and latency (NFR-P2). | 3b-9; measured in 35a. | Architect pre-review; Epic 3 fixtures compared after validation (TC-AC-10.12); appends on auth-io executor outside `submission_lock`; Epic 6 benchmarks log in outside the timed region. |
+| **Event-loop stalls / memory from Argon2id** | 64 MiB per hash; verify on the loop would freeze consensus. | 3b-2, 3b-8. | Dedicated pool + semaphore (2 slots), `login_busy` after 2 s; `auth-io` executor separate from the default executor. |
+| **Slice size at threshold** | 3b-7/3b-8/3b-9 are estimated at ~200 production lines. | 3b-7, 3b-8, 3b-9. | Predefined fallback splits (named in each slice). |
+| **Windows vs POSIX behaviour** | Permission checks, `fcntl`, `kill -9` only on POSIX; dev host is Windows. | All 3b slices. | `skipif` markers, TC-AC-26.8 marker scan, POSIX rows run in the Linux container/CI. |
 | **External calls** | None. No third-party services, no message broker (RabbitMQ explicitly rejected), no network access from `blockchain_core`. | — | — |
 
 ---
@@ -976,6 +1301,8 @@ Dependency check: the Kahn order 12 → 13 → 14 → 15 → 16a → 16b → 17 
 
 **Epic 6 additions (Slices 30–35b):** `prometheus_client`, `pytest-cov`, `k6` (single load tool, run as a service in `docker-compose.bench.yml` with its own cpuset and the dev-CA cert mounted); infrastructure images `prom/prometheus`, `grafana/grafana`; tools `trivy`, `openssl`; GitHub Actions for CI.
 
+**Epic 3b addition (Slices 3b-1…3b-9):** `argon2-cffi>=23.1,<26` (pulls `argon2-cffi-bindings`; approved 2026-12-08; the only new runtime dependency). File locking: standard library (`fcntl`/`msvcrt`). No JWT, OAuth or session packages.
+
 **Infrastructure:** Docker Engine + `docker compose` v2 (≥4 node containers, up to 10 for Slice 35b, plus the attacker service, Prometheus and Grafana).
 
 **Explicitly NOT dependencies:** RabbitMQ or any message broker (rejected by architecture review — a broker would invalidate the Sybil demonstration); IPFS (optional/deferred, must never block an acceptance criterion); Hyperledger/Ethereum or any existing blockchain framework (building from scratch is the thesis's premise).
@@ -985,3 +1312,14 @@ Dependency check: the Kahn order 12 → 13 → 14 → 15 → 16a → 16b → 17 
 ## 9. Wave assignment
 
 **Not performed — intentionally.** Wave assignment exists to let parallel agents own disjoint file sets within a wave. This plan is executed by one person sequentially, so slices carry no `Wave:` field; execution falls back to the dependency order in section 5. If this plan is ever handed to a parallel executor, waves must be assigned first, and note that Slices 6/7 (both edit `src/blockchain_core/validation.py`), 17/18 (both edit `src/node/consensus/pbft/engine.py`), 24/25/26 (all edit `attacks/attacker_node/overrides.py`), 30, 31a, 32a, 32b, 33a, 33b (all edit `docker-compose.yml` and/or `src/node/config.py`), 31a/32b (both edit `web/src/api/client.ts`), 16a/16b/17 (all touch `src/node/consensus/pow.py`, `src/node/validity_cache.py` or `chain_state.py`), 17b/31b (both edit `src/node/consensus/pbft/forward.py` and `tests/node/test_forward_record.py`) and 31a/32a/33b (all extend `tests/node/test_config_failfast.py`) share files and could never occupy the same wave.
+
+**Exception — Epic 3b.** Slices 3b-1…3b-9 and D3b carry Wave fields: W1 {3b-1, 3b-2}, W2 {3b-3, 3b-4, 3b-5}, W3 {3b-6, 3b-7}, W4 {3b-8}, W5 {3b-9}, W6 {D3b}. Files shared across waves (allowed): `src/node/main.py` (3b-3, 3b-7, 3b-8, 3b-9), `src/node/accounts/service.py` (3b-7, 3b-8, 3b-9), `src/node/api/documents.py` (3b-3, 3b-9), `README.md` (3b-3, 3b-6, 3b-9, D3b), `tests/node/test_compose_smoke.py` (3b-6, 3b-9), `tests/node/network_helpers.py`, `test_pow.py`, `test_startup_sync.py` (3b-7, 3b-9). No file is shared inside a wave.
+
+| Wave | Slices | Rationale |
+| --- | --- | --- |
+| 1 | 3b-1, 3b-2 | Pure accounts primitives, disjoint files |
+| 2 | 3b-3, 3b-4, 3b-5 | Need 3b-1 types/locks; audit appender injected into the store, so no 3b-4/3b-5 coupling |
+| 3 | 3b-6, 3b-7 | CLI needs store/audit/hasher; the service also needs the 3b-3 authenticator seam and config |
+| 4 | 3b-8 | Needs service core and CLI (cross-process rows) |
+| 5 | 3b-9 | Needs login (tokens) and shares `service.py`/`main.py` with 3b-8 |
+| 6 | D3b | Docs describe the merged code |
