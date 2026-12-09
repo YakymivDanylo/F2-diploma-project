@@ -621,6 +621,7 @@ def test_verify_absent_or_empty_log_tc_ac_3_4(run: Callable[..., Run], tmp_path:
   assert "0 entries" in run("audit-verify").out
   (tmp_path / "acc").mkdir(mode=0o700)
   (tmp_path / "acc" / "audit.log").write_bytes(b"")
+  os.chmod(tmp_path / "acc" / "audit.log", 0o600)  # a store file must be private (POSIX)
   result = run("audit-verify")
   assert result.code == 0 and "0 entries" in result.out
 
@@ -737,6 +738,7 @@ def test_repair_of_a_torn_first_entry_tc_ac_22_4(run: Callable[..., Run], tmp_pa
   directory = tmp_path / "acc"
   directory.mkdir(mode=0o700)
   (directory / "audit.log").write_bytes(b'{"seq":1,"ev')
+  os.chmod(directory / "audit.log", 0o600)
   assert run("audit-repair").code == 0
   [marker] = audit(directory)
   assert marker["seq"] == 1 and marker["prev_hash"] == "0" * 64

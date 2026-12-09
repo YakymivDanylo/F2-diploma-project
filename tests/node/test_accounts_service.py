@@ -239,6 +239,7 @@ def test_bad_sessions_file_does_not_degrade_tc_ac_4_15(
   directory = tmp_path / "acc"
   _create(directory, "reg1")
   (directory / "sessions.json").write_bytes(b"{garbage")
+  os.chmod(directory / "sessions.json", 0o600)  # a store file must be private (POSIX)
   service = _open(directory, wall, services)
   assert service.causes == ()
   assert len(service.sessions) == 0
