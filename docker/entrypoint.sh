@@ -21,4 +21,4 @@ chown 10001:10001 /data
 # process holds no capabilities anyway; no-new-privileges stops any regain.
 exec setpriv --reuid=10001 --regid=10001 --clear-groups --inh-caps=-all \
   python -m uvicorn node.main:app_from_env --factory \
-  --host 0.0.0.0 --port "$NODE_PORT" --workers 1 --ws-max-size 8388608
+  --host 0.0.0.0 --port "$NODE_PORT" --workers 1 --ws-max-size 8388608 --no-proxy-headers

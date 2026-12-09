@@ -28,7 +28,14 @@ from node.api.node_info import router as node_info_router
 from node.api.peers import PeerOut, gossip_accept, own_entry, validator_key_now
 from node.api.peers import now_ms as wall_ms
 from node.api.peers import router as peers_router
-from node.body_limit import DEFAULT_BODY_LIMIT, PEER_REGISTER_BODY_LIMIT, BodyLimitMiddleware
+from node.body_limit import (
+  AUTH_BODY_LIMIT,
+  AUTH_PREFIXES,
+  DEFAULT_BODY_LIMIT,
+  PEER_REGISTER_BODY_LIMIT,
+  BodyLimitMiddleware,
+  NoStoreMiddleware,
+)
 from node.config import NodeConfig, load_config
 from node.consensus.base import ConsensusEngine
 from node.consensus.pbft.engine import PbftEngine
@@ -380,12 +387,15 @@ def create_app(
       "/peers/register": PEER_REGISTER_BODY_LIMIT,
     },
     default=DEFAULT_BODY_LIMIT,
+    prefix_limits={prefix: AUTH_BODY_LIMIT for prefix in AUTH_PREFIXES},
   )
+  # Added after (= outside) the body limit, so a 413 under /auth/ or /admin/ is no-store too.
+  app.add_middleware(NoStoreMiddleware, prefixes=AUTH_PREFIXES)
   app.add_middleware(
     CORSMiddleware,
     allow_origins=list(config.cors_origins),
     allow_methods=["GET", "POST"],
-    allow_headers=["*"],
+    allow_headers=["Authorization", "Content-Type"],  # no credentials: Bearer header only
   )
   return app
 

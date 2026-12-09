@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
@@ -19,6 +19,22 @@ _TOKEN = re.compile(r"[0-9a-f]{16}")  # BYZANTINE_RESET_ON_BOOT (see pbft.engine
 
 class ConfigError(ValueError):
   """The environment is missing or holds an unusable value; the node must not start."""
+
+
+@dataclass(frozen=True)
+class AuthConfig:
+  """Epic 3b issuer/operator accounts (PRD §3b FR-18). There is deliberately NO field (and no
+  environment variable) that disables authentication of `POST /documents`."""
+
+  accounts_dir: Path | None = None  # None = `<parent of CHAIN_PATH>/accounts`
+  session_ttl_s: int = 3600
+  max_sessions_per_account: int = 5
+  login_max_failures_per_username: int = 5
+  login_max_failures_per_ip: int = 20
+  login_failure_window_s: int = 300
+  login_lockout_s: int = 900
+  login_max_tracked_keys: int = 10_000
+  login_max_concurrent_hashes: int = 2
 
 
 @dataclass(frozen=True)
@@ -55,6 +71,14 @@ class NodeConfig:
   # list, logged at every boot that restores events; the reset happens only when it matches, so
   # a value forgotten in an env file never erases evidence recorded later. None (unset) = none.
   byzantine_reset_on_boot: str | None = None
+  auth: AuthConfig = field(default_factory=AuthConfig)
+
+  @property
+  def accounts_dir(self) -> Path:
+    """The accounts directory: `ACCOUNTS_DIR`, else next to the chain file (same volume)."""
+    if self.auth.accounts_dir is not None:
+      return self.auth.accounts_dir
+    return self.chain_path.parent / "accounts"
 
 
 def _get(env: Mapping[str, str], key: str, default: str | None = None) -> str:
@@ -134,6 +158,53 @@ def _optional_token(env: Mapping[str, str], key: str) -> str | None:
   return value
 
 
+def _accounts_dir(env: Mapping[str, str]) -> Path | None:
+  """Only syntax is a config error (FR-18): empty, or an existing non-directory. Whether the
+  directory can be created, read or written is a store problem (auth-degraded mode, FR-22)."""
+  raw = env.get("ACCOUNTS_DIR")
+  if raw is None:
+    return None
+  if raw.strip() == "":
+    raise ConfigError("ACCOUNTS_DIR must not be empty")
+  path = Path(raw.strip())
+  if path.exists() and not path.is_dir():
+    raise ConfigError("ACCOUNTS_DIR exists but is not a directory")
+  return path
+
+
+def load_auth_config(env: Mapping[str, str]) -> AuthConfig:
+  d = AuthConfig()
+  return AuthConfig(
+    accounts_dir=_accounts_dir(env),
+    session_ttl_s=_strict_int(env, "SESSION_TTL_S", d.session_ttl_s, minimum=60, maximum=86_400),
+    max_sessions_per_account=_strict_int(
+      env, "MAX_SESSIONS_PER_ACCOUNT", d.max_sessions_per_account, minimum=1, maximum=100
+    ),
+    login_max_failures_per_username=_strict_int(
+      env,
+      "LOGIN_MAX_FAILURES_PER_USERNAME",
+      d.login_max_failures_per_username,
+      minimum=1,
+      maximum=1000,
+    ),
+    login_max_failures_per_ip=_strict_int(
+      env, "LOGIN_MAX_FAILURES_PER_IP", d.login_max_failures_per_ip, minimum=1, maximum=10_000
+    ),
+    login_failure_window_s=_strict_int(
+      env, "LOGIN_FAILURE_WINDOW_S", d.login_failure_window_s, minimum=10, maximum=86_400
+    ),
+    login_lockout_s=_strict_int(
+      env, "LOGIN_LOCKOUT_S", d.login_lockout_s, minimum=10, maximum=86_400
+    ),
+    login_max_tracked_keys=_strict_int(
+      env, "LOGIN_MAX_TRACKED_KEYS", d.login_max_tracked_keys, minimum=100
+    ),
+    login_max_concurrent_hashes=_strict_int(
+      env, "LOGIN_MAX_CONCURRENT_HASHES", d.login_max_concurrent_hashes, minimum=1, maximum=16
+    ),
+  )
+
+
 def load_config(env: Mapping[str, str] | None = None) -> NodeConfig:
   """Build the config from `env` (default: the process environment).
 
@@ -192,4 +263,5 @@ def load_config(env: Mapping[str, str] | None = None) -> NodeConfig:
     allow_loopback_peers=allow_loopback_peers,
     pbft_allow_missing_state=_flag(source, "PBFT_ALLOW_MISSING_STATE"),
     byzantine_reset_on_boot=_optional_token(source, "BYZANTINE_RESET_ON_BOOT"),
+    auth=load_auth_config(source),
   )
