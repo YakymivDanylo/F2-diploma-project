@@ -14,7 +14,6 @@ of this object (D-5; `repair_tail` never clears it, B-5). Entries never carry se
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import logging
 import os
@@ -25,7 +24,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal
 
-from blockchain_core import canonicalize
+from blockchain_core import canonicalize, sha256_hex
 from node.accounts.fileio import open_append_fd
 from node.accounts.model import InvalidUsernameError, normalize_username
 
@@ -189,7 +188,7 @@ def make_entry(
 
 def _hash_of(entry: dict[str, Any]) -> str:
   body = {k: v for k, v in entry.items() if k != "entry_hash"}
-  return hashlib.sha256(canonicalize(body)).hexdigest()
+  return sha256_hex(canonicalize(body))
 
 
 def _check_line(raw: bytes) -> tuple[dict[str, Any] | None, str]:

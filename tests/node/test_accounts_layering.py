@@ -25,8 +25,9 @@ FORBIDDEN_IN_ACCOUNTS = (
 )
 # Third-party roots the accounts package may use besides the standard library.
 ALLOWED_THIRD_PARTY = ("argon2", "blockchain_core")
-# The only public core names the node may use from the accounts package.
-ALLOWED_CORE_NAMES = frozenset({"canonicalize"})
+# The only public core names the accounts package may use: the project's one JSON encoder and
+# its one hash entry point (`hashlib` itself is confined to `blockchain_core/hashing.py`).
+ALLOWED_CORE_NAMES = frozenset({"canonicalize", "sha256_hex"})
 
 
 def _module_name(path: Path, src: Path) -> str:
@@ -79,9 +80,9 @@ def accounts_violations(src: Path) -> list[str]:
       elif root == "blockchain_core":
         if module == "blockchain_core":
           if not set(names) <= ALLOWED_CORE_NAMES:
-            problems.append(f"{where}: only blockchain_core.canonicalize is allowed")
+            problems.append(f"{where}: only {sorted(ALLOWED_CORE_NAMES)} of blockchain_core")
         elif module.removeprefix("blockchain_core.") not in ALLOWED_CORE_NAMES:
-          problems.append(f"{where}: only the public blockchain_core.canonicalize is allowed")
+          problems.append(f"{where}: only the public blockchain_core names are allowed")
       elif root not in sys.stdlib_module_names and root not in ALLOWED_THIRD_PARTY:
         problems.append(f"{where}: third-party import outside the allow-list")
   return problems

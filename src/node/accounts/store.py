@@ -21,6 +21,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, TypeVar
 
+from blockchain_core import canonicalize
 from node.accounts.fileio import (
   ChangeKey,
   DurabilityUnknown,
@@ -151,7 +152,7 @@ def _record(obj: Account | Session) -> dict[str, Any]:
 
 def _serialize(list_key: str, items: list[dict[str, Any]]) -> bytes:
   data = {"format_version": FORMAT_VERSION, list_key: items}
-  return (json.dumps(data, sort_keys=True, indent=1, ensure_ascii=False) + "\n").encode("utf-8")
+  return canonicalize(data) + b"\n"  # the project's one JSON encoder (sorted keys, UTF-8)
 
 
 def parse_accounts(raw: bytes) -> tuple[Account, ...]:
