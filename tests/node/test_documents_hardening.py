@@ -8,6 +8,7 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
+from auth_helpers import authorize
 from chain_factory import pbft_chain, save_chain
 from fastapi.testclient import TestClient
 from node_helpers import NodeEnv, issuer_entry, write_issuers
@@ -27,7 +28,7 @@ H3 = sha256_hex(b"hard-3")
 def _serve(env: dict[str, str], **kwargs: Any) -> Iterator[tuple[TestClient, NodeContext]]:
   app = create_app(load_config(env), mine=False, **kwargs)
   with TestClient(app) as client:
-    yield client, app.state.context
+    yield authorize(client), app.state.context
 
 
 def _pow(node_env: NodeEnv, **extra: str) -> dict[str, str]:

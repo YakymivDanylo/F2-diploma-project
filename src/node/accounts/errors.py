@@ -43,5 +43,21 @@ class InvalidCurrentPassword(AuthError):
   """Change-password with a wrong current password: `403 invalid_current_password`."""
 
 
-class PasswordRejected(AuthError):
+class InvalidInput(AuthError):
+  """A request value violates the FR-5 rules: `422 validation_error` (never echoes it)."""
+
+
+class PasswordRejected(InvalidInput):
   """The new password violates the policy or equals the current one: `422`."""
+
+
+class UsernameUnavailable(AuthError):
+  """`POST /admin/accounts` with a taken username: `409 username_taken`."""
+
+
+class AccountMissing(AuthError):
+  """An `/admin/accounts/{account_id}/...` target that does not exist: `404 not_found`."""
+
+
+class OperatorProtected(AuthError):
+  """An HTTP action whose target is an operator: `403 operator_account_protected`."""

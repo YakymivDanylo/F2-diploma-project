@@ -15,13 +15,17 @@ from pydantic import BaseModel, ConfigDict
 
 from node.accounts import AccountService, Principal
 from node.accounts.errors import (
+  AccountMissing,
   AuditUnavailable,
+  AuthError,
   InvalidCredentials,
   InvalidCurrentPassword,
-  PasswordRejected,
+  InvalidInput,
+  OperatorProtected,
   RateLimited,
   StoreUnavailable,
   Unauthenticated,
+  UsernameUnavailable,
 )
 from node.accounts.passwords import HashBusy
 from node.api.json_body import parse_strict
@@ -85,24 +89,23 @@ def raise_mapped(request: Request, exc: Exception) -> NoReturn:
     ) from None
   if isinstance(exc, InvalidCurrentPassword):
     raise ApiError(403, "invalid_current_password", "the current password is wrong") from None
-  if isinstance(exc, PasswordRejected):
+  if isinstance(exc, InvalidInput):  # the message names the rule, never the value
     raise ApiError(422, "validation_error", str(exc)) from None
+  if isinstance(exc, UsernameUnavailable):
+    raise ApiError(409, "username_taken", "this username is already taken") from None
+  if isinstance(exc, AccountMissing):
+    raise ApiError(404, "not_found", "no such account") from None
+  if isinstance(exc, OperatorProtected):
+    raise ApiError(
+      403, "operator_account_protected", "operator accounts cannot be changed here"
+    ) from None
   raise exc
 
 
 async def mapped[T](request: Request, call: Awaitable[T]) -> T:
   try:
     return await call
-  except (
-    InvalidCredentials,
-    Unauthenticated,
-    RateLimited,
-    HashBusy,
-    StoreUnavailable,
-    AuditUnavailable,
-    InvalidCurrentPassword,
-    PasswordRejected,
-  ) as exc:
+  except (AuthError, HashBusy) as exc:
     raise_mapped(request, exc)
 
 

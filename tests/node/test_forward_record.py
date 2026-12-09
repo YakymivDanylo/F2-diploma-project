@@ -21,6 +21,7 @@ from typing import Any
 
 import httpx
 import pytest
+from auth_helpers import issuer_headers_async
 from network_helpers import Cluster, ClusterNode, until
 from node_helpers import NodeEnv, pem_of
 from sync_helpers import run
@@ -69,7 +70,9 @@ async def post(node: ClusterNode, document_hash: str, metadata: dict | None = No
   transport = httpx.ASGITransport(app=node.app)
   async with httpx.AsyncClient(transport=transport, base_url="http://node") as client:
     return await client.post(
-      "/documents", json={"hash": document_hash, "metadata": metadata or {"a": 1}}
+      "/documents",
+      json={"hash": document_hash, "metadata": metadata or {"a": 1}},
+      headers=await issuer_headers_async(node.app),
     )
 
 
@@ -239,6 +242,15 @@ def test_forward_happy_path_end_to_end(node_env: NodeEnv) -> None:  # 16.1 / 16.
         stored = node.context.current_blocks()[1].document_records[0]
         assert stored.signed_dict() == message["record"]  # as signed by node2's institution
         assert verify_document_record(stored, node_env.issuer_key.public_key)
+      # Epic 3b TC-AC-10.3 / 11.5: the issuance audit lives ONLY on the node that received
+      # the HTTP request; the primary saw a signed record and no account
+      for node_id, node in c.nodes.items():
+        log = node.context.accounts.directory / "audit.log"
+        lines = log.read_bytes().decode() if log.exists() else ""
+        issue_lines = [ln for ln in lines.splitlines() if '"event":"issue_' in ln]
+        assert len(issue_lines) == (2 if node_id == "node2" else 0), node_id
+        if node_id != "node2":
+          assert "issuer-test" not in lines
       for tap in taps.values():  # 16.31: never addressed to the sender itself
         for m, targets, _ in tap.sent:
           if m.get("type") == FORWARD:

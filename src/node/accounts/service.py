@@ -24,15 +24,27 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, ParamSpec, Protocol, TypeVar
 
-from node.accounts.audit import AuditLog, Event, HeadRegression, make_entry
+from node.accounts.audit import (
+  AuditError,
+  AuditLog,
+  Event,
+  HeadRegression,
+  Page,
+  make_entry,
+  outcome_for_status,
+)
 from node.accounts.errors import (
+  AccountMissing,
   AuditUnavailable,
   InvalidCredentials,
   InvalidCurrentPassword,
+  InvalidInput,
+  OperatorProtected,
   PasswordRejected,
   RateLimited,
   StoreUnavailable,
   Unauthenticated,
+  UsernameUnavailable,
 )
 from node.accounts.fileio import (
   FileLock,
@@ -42,6 +54,7 @@ from node.accounts.fileio import (
 )
 from node.accounts.model import (
   Account,
+  InvalidUsernameError,
   PasswordPolicyError,
   Principal,
   Role,
@@ -56,13 +69,18 @@ from node.accounts.passwords import DEFAULT_SLOT_WAIT_S, Hasher, HashPool, make_
 from node.accounts.rate_limit import LoginLimiter, ip_key, username_key
 from node.accounts.sessions import SessionIndex, session_valid, token_hash
 from node.accounts.store import (
+  AccountNotFound,
   AccountStore,
   AuditFailed,
   SessionFile,
   StateUncertain,
   StoreProblem,
+  UsernameTaken,
   change_password,
+  create_account,
+  reset_password,
   set_hash,
+  set_status,
 )
 
 log = logging.getLogger("node.auth")
@@ -108,6 +126,10 @@ class AuthSettings(Protocol):
 
 class NodeLockTaken(Exception):
   """Another node process holds `node.lock` of this accounts directory (deployment error)."""
+
+
+class _Protected(Exception):
+  """The target of an admin action is an operator (raised inside the locked mutation)."""
 
 
 class _HashChanged(Exception):
@@ -665,3 +687,249 @@ class AccountService:
       raise StoreUnavailable(STORE_RETRY_AFTER) from None
     self._accounts = None  # re-read (and re-key) on the next access
     return result
+
+  # --- authorization denials and issuance audit (FR-15.1, FR-15.2, FR-15.7) -----------------
+
+  def _acting(self, principal: Principal) -> dict[str, object]:
+    return {
+      "account_id": principal.account_id,
+      "username": principal.username,
+      "role": principal.role,
+    }
+
+  async def audit_denied(
+    self,
+    principal: Principal,
+    code: str,
+    source_ip: str | None,
+    target_account_id: str | None = None,
+  ) -> None:
+    """`authz_denied` is best effort (FR-15.7(c)): a failure is logged, the 403 stays."""
+    entry = make_entry(
+      event=Event.AUTHZ_DENIED,
+      ts=self._wall_ms(),
+      outcome="denied",
+      target_account_id=target_account_id,
+      source_ip=source_ip,
+      status=403,
+      error_code=code,
+      **self._acting(principal),  # type: ignore[arg-type]
+    )
+    await self.run_io(self._best_effort, entry)
+
+  async def issue_requested(
+    self, principal: Principal, document_hash: str, request_id: str, source_ip: str | None
+  ) -> None:
+    """Fail closed BEFORE anything is signed: raises `AuditUnavailable` if not durable."""
+    entry = make_entry(
+      event=Event.ISSUE_REQUESTED,
+      ts=self._wall_ms(),
+      outcome="requested",
+      request_id=request_id,
+      document_hash=document_hash,
+      source_ip=source_ip,
+      **self._acting(principal),  # type: ignore[arg-type]
+    )
+    await self.run_io(self._append_fail_closed, entry)
+
+  def _append_fail_closed(self, entry: dict[str, object]) -> None:
+    self.ensure_audit()
+    try:
+      self.audit.append(entry)
+    except LockTimeout:
+      raise StoreUnavailable(2) from None
+    except Exception as exc:  # noqa: BLE001 - any audit fault fails the action closed
+      self._audit_checked = False  # re-check the file (torn tail?) at the next action
+      log.error("audit append failed for %s (%s)", entry.get("event"), type(exc).__name__)
+      raise AuditUnavailable() from None
+
+  async def issue_result(
+    self,
+    principal: Principal,
+    document_hash: str,
+    request_id: str,
+    source_ip: str | None,
+    status: int,
+    error_code: str | None,
+  ) -> None:
+    """Best effort, and shielded: a cancelled request (client gone) still records it."""
+    entry = make_entry(
+      event=Event.ISSUE_RESULT,
+      ts=self._wall_ms(),
+      outcome=outcome_for_status(status),
+      request_id=request_id,
+      document_hash=document_hash,
+      source_ip=source_ip,
+      status=status,
+      error_code=error_code,
+      **self._acting(principal),  # type: ignore[arg-type]
+    )
+    loop = asyncio.get_running_loop()
+    await asyncio.shield(loop.run_in_executor(self._executor, self._best_effort, entry))
+
+  # --- operator management of issuer accounts (FR-4) ---------------------------------------
+
+  def _audited(
+    self, event: Event, operator: Principal, source_ip: str | None
+  ) -> Callable[[Account], object]:
+    def append(account: Account) -> object:
+      return self.audit.append_locked(
+        make_entry(
+          event=event,
+          ts=self._wall_ms(),
+          outcome="success",
+          target_account_id=account.account_id,
+          source_ip=source_ip,
+          status=201 if event is Event.ACCOUNT_CREATED else 200,
+          **self._acting(operator),  # type: ignore[arg-type]
+        )
+      )
+
+    return append
+
+  async def admin_create(
+    self, operator: Principal, username: str, password: str, source_ip: str | None
+  ) -> Account:
+    try:
+      name = normalize_username(username)
+      check_password(password, name)
+    except (InvalidUsernameError, PasswordPolicyError) as exc:
+      raise InvalidInput(str(exc)) from None
+    await self.run_io(self.ensure_audit)  # no hash work while the action cannot succeed
+    pool = await self.hash_pool()
+    password_hash = await pool.hash(password)
+    return await self.run_io(self._admin_create, operator, name, password_hash, source_ip)
+
+  def _admin_create(
+    self, operator: Principal, username: str, password_hash: str, source_ip: str | None
+  ) -> Account:
+    self.ensure_audit()
+    try:
+      return self.audited_mutate(
+        lambda accounts: create_account(
+          accounts,
+          username=username,
+          role=Role.ISSUER,  # HTTP never creates an operator (FR-4)
+          password_hash=password_hash,
+          must_change_password=True,
+          created_by=operator.account_id,
+          now_ms=self._wall_ms(),
+        ),
+        self._audited(Event.ACCOUNT_CREATED, operator, source_ip),
+      )
+    except UsernameTaken:
+      raise UsernameUnavailable("username already exists") from None
+
+  async def admin_list(self, limit: int, offset: int) -> tuple[list[Account], int]:
+    return await self.run_io(self._admin_list, limit, offset)
+
+  def _admin_list(self, limit: int, offset: int) -> tuple[list[Account], int]:
+    accounts = list(self._refresh().values())
+    return accounts[offset : offset + limit], len(accounts)
+
+  async def admin_target(
+    self, operator: Principal, account_id: str, source_ip: str | None
+  ) -> Account:
+    """The issuer an action may change; `AccountMissing`, or `OperatorProtected` after a
+    best-effort `authz_denied` entry carrying the target."""
+    return await self.run_io(self._admin_target, operator, account_id, source_ip)
+
+  def _admin_target(self, operator: Principal, account_id: str, source_ip: str | None) -> Account:
+    self.ensure_audit()
+    target = self._refresh().get(account_id)
+    if target is None:
+      raise AccountMissing("unknown account")
+    if target.role is not Role.ISSUER:
+      self._deny_protected(operator, account_id, source_ip)
+    return target
+
+  def _deny_protected(self, operator: Principal, account_id: str, source_ip: str | None) -> None:
+    self._best_effort(
+      make_entry(
+        event=Event.AUTHZ_DENIED,
+        ts=self._wall_ms(),
+        outcome="denied",
+        target_account_id=account_id,
+        source_ip=source_ip,
+        status=403,
+        error_code="operator_account_protected",
+        **self._acting(operator),  # type: ignore[arg-type]
+      )
+    )
+    raise OperatorProtected("operator accounts cannot be changed over HTTP")
+
+  def _admin_change(
+    self,
+    operator: Principal,
+    account_id: str,
+    event: Event,
+    apply: Callable[[tuple[Account, ...]], tuple[tuple[Account, ...], Account]],
+    source_ip: str | None,
+  ) -> Account:
+    self.ensure_audit()
+
+    def guarded(accounts: tuple[Account, ...]) -> tuple[tuple[Account, ...], Account]:
+      target = next((a for a in accounts if a.account_id == account_id), None)
+      if target is None:
+        raise AccountNotFound("unknown account")
+      if target.role is not Role.ISSUER:  # re-checked on the fresh read under the lock
+        raise _Protected()
+      return apply(accounts)
+
+    try:
+      return self.audited_mutate(guarded, self._audited(event, operator, source_ip))
+    except AccountNotFound:
+      raise AccountMissing("unknown account") from None
+    except _Protected:
+      self._deny_protected(operator, account_id, source_ip)
+      raise  # unreachable: _deny_protected raises
+
+  async def admin_set_status(
+    self, operator: Principal, account_id: str, status: Status, source_ip: str | None
+  ) -> Account:
+    """Idempotent disable / enable; a disable always bumps `sessions_valid_after`."""
+    await self.admin_target(operator, account_id, source_ip)
+    event = Event.ACCOUNT_DISABLED if status is Status.DISABLED else Event.ACCOUNT_ENABLED
+    return await self.run_io(
+      self._admin_change,
+      operator,
+      account_id,
+      event,
+      lambda accounts: set_status(accounts, account_id, status, now_ms=self._wall_ms()),
+      source_ip,
+    )
+
+  async def admin_reset_password(
+    self, operator: Principal, account_id: str, new_password: str, source_ip: str | None
+  ) -> Account:
+    target = await self.admin_target(operator, account_id, source_ip)
+    try:
+      check_password(new_password, target.username)
+    except PasswordPolicyError as exc:
+      raise InvalidInput(str(exc)) from None
+    pool = await self.hash_pool()
+    password_hash = await pool.hash(new_password)
+    return await self.run_io(
+      self._admin_change,
+      operator,
+      account_id,
+      Event.PASSWORD_RESET,
+      lambda accounts: reset_password(accounts, account_id, password_hash, now_ms=self._wall_ms()),
+      source_ip,
+    )
+
+  async def admin_audit(
+    self, *, limit: int, offset: int, event: Event | None, account_id: str | None
+  ) -> Page:
+    return await self.run_io(self._admin_audit, limit, offset, event, account_id)
+
+  def _admin_audit(
+    self, limit: int, offset: int, event: Event | None, account_id: str | None
+  ) -> Page:
+    self.ensure_audit()
+    try:
+      return self.audit.read_page(limit=limit, offset=offset, event=event, account_id=account_id)
+    except (AuditError, OSError) as exc:
+      self._audit_checked = False
+      log.error("audit.log cannot be read (%s)", type(exc).__name__)
+      raise AuditUnavailable() from None

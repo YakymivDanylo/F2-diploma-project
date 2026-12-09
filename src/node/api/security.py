@@ -111,7 +111,10 @@ def _store_unavailable(retry_after: int) -> ApiError:
 async def _denied(request: Request, principal: Principal, code: str, message: str) -> ApiError:
   hook: DeniedHook | None = getattr(request.app.state, "on_denied", None)
   if hook is not None:
-    await hook(request, principal, code)  # audit `authz_denied` (Slice 3b-9)
+    try:  # `authz_denied` is best effort (FR-15.7(c), TC-AC-23.6): the 403 never changes
+      await hook(request, principal, code)
+    except Exception as exc:  # noqa: BLE001 - any audit fault
+      log.error("authz_denied could not be audited (%s)", type(exc).__name__)
   return ApiError(403, code, message)
 
 

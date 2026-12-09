@@ -173,12 +173,12 @@ def _get(node: str, path: str) -> tuple[int, dict]:
     return exc.code, json.loads(exc.read() or b"{}")
 
 
-def _post(node: str, path: str, body: dict) -> tuple[int, dict]:
+def _post(node: str, path: str, body: dict, token: str | None = None) -> tuple[int, dict]:
+  headers = {"content-type": "application/json"}
+  if token is not None:
+    headers["authorization"] = f"Bearer {token}"
   request = urllib.request.Request(
-    _url(node, path),
-    data=json.dumps(body).encode(),
-    headers={"content-type": "application/json"},
-    method="POST",
+    _url(node, path), data=json.dumps(body).encode(), headers=headers, method="POST"
   )
   try:
     with urllib.request.urlopen(request, timeout=10) as response:
@@ -253,15 +253,41 @@ def test_live_institutions_are_distinct(network: dict[str, dict]) -> None:
   assert len({info["issuer_name"] for info in network.values()}) == 4
 
 
+def _issuer_token(node: str) -> str:
+  """Epic 3b: create a one-off issuer with the node's offline accounts CLI (the running
+  project's `accounts-<node>` service) and log in over HTTP."""
+  import secrets
+  import shutil
+  import subprocess
+
+  if shutil.which("docker") is None:
+    _unavailable("the docker CLI is needed to provision an issuer account")
+  username = f"smoke-{time.time_ns() % 10**12}"
+  secret = "smoke-" + secrets.token_urlsafe(18)
+  root = Path(__file__).resolve().parents[2]
+  created = subprocess.run(
+    ["docker", "compose", "--profile", "accounts", "run", "--rm", "-T", f"accounts-{node}",
+     "create", "--role", "issuer", "--username", username, "--password-stdin"],
+    cwd=root, input=secret + "\n", capture_output=True, text=True, timeout=180, check=False,
+  )  # fmt: skip
+  assert created.returncode == 0, created.stderr
+  status, session = _post(node, "/auth/login", {"username": username, "password": secret})
+  assert status == 200, session
+  token: str = session["token"]
+  return token
+
+
 def test_live_document_issued_at_b_is_verified_at_c_and_on_all_nodes(
   network: dict[str, dict],
 ) -> None:
   # CN-TC-MI.4 / MI.5, T6 scenario: node2 (institution B, not the view-0 primary) issues,
   # node3 (institution C) verifies and sees B as the issuer; every node converges.
+  token = _issuer_token("node2")
   digest = hashlib.sha256(f"smoke-{time.time_ns()}".encode()).hexdigest()
   deadline = time.monotonic() + CONVERGENCE_TIMEOUT_S
   while True:  # 503 (no primary yet / retry shortly) is the documented transient answer
-    status, ack = _post("node2", "/documents", {"hash": digest, "metadata": {"title": "Diploma"}})
+    body = {"hash": digest, "metadata": {"title": "Diploma"}}
+    status, ack = _post("node2", "/documents", body, token)
     if status != 503 or time.monotonic() > deadline:
       break
     time.sleep(1)

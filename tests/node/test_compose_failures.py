@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import secrets
 import shutil
 import subprocess
 import time
@@ -93,11 +94,12 @@ def _compose(*args: str, check: bool = True, timeout: int = 300) -> subprocess.C
 OVERRIDE: Path  # set by the test: a file in pytest's tmp_path, never in the developer's data/
 
 
-def _json(url: str, body: dict | None = None) -> tuple[int, dict]:
+def _json(url: str, body: dict | None = None, token: str | None = None) -> tuple[int, dict]:
+  headers = {"content-type": "application/json"}
+  if token is not None:
+    headers["authorization"] = f"Bearer {token}"
   request = urllib.request.Request(
-    url,
-    data=None if body is None else json.dumps(body).encode(),
-    headers={"content-type": "application/json"},
+    url, data=None if body is None else json.dumps(body).encode(), headers=headers
   )
   try:
     with urllib.request.urlopen(request, timeout=5) as response:
@@ -129,10 +131,25 @@ def test_one_crash_looping_container_does_not_hang_the_rest(
       healthy = {i for i in (1, 2, 3) if _serving(i)}
       time.sleep(1)
     assert healthy == {1, 2, 3}
+    # Epic 3b: issuance needs an issuer session on node2 (created offline by its accounts CLI)
+    secret = "crash-" + secrets.token_urlsafe(18)
+    created = subprocess.run(
+      ["docker", "compose", "-p", PROJECT, "-f", "docker-compose.yml", "-f", str(OVERRIDE),
+       "--profile", "accounts", "run", "--rm", "-T", "accounts-node2",
+       "create", "--role", "issuer", "--username", "crash-issuer", "--password-stdin"],
+      cwd=ROOT, input=secret + "\n", capture_output=True, text=True, timeout=180, check=False,
+    )  # fmt: skip
+    assert created.returncode == 0, created.stderr
+    login = {"username": "crash-issuer", "password": secret}
+    status, session = _json("http://127.0.0.1:8002/auth/login", login)
+    assert status == 200, session
+    token = session["token"]
     digest = hashlib.sha256(f"crash-{time.time_ns()}".encode()).hexdigest()
     deadline = time.monotonic() + 60  # 503 no_primary: the view-0 primary is still being agreed
     while True:
-      status, body = _json("http://127.0.0.1:8002/documents", {"hash": digest, "metadata": {}})
+      status, body = _json(
+        "http://127.0.0.1:8002/documents", {"hash": digest, "metadata": {}}, token
+      )
       if status != 503 or time.monotonic() > deadline:
         break
       time.sleep(1)

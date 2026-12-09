@@ -16,11 +16,13 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from blockchain_core import Block, public_key_from_pem
 from blockchain_core.keys import PublicKey
+from node.accounts import Principal
+from node.api.admin import router as admin_router
 from node.api.auth import router as auth_router
 from node.api.chain import router as chain_router
 from node.api.documents import router as documents_router
@@ -29,6 +31,7 @@ from node.api.node_info import router as node_info_router
 from node.api.peers import PeerOut, gossip_accept, own_entry, validator_key_now
 from node.api.peers import now_ms as wall_ms
 from node.api.peers import router as peers_router
+from node.api.security import source_ip
 from node.body_limit import (
   AUTH_BODY_LIMIT,
   AUTH_PREFIXES,
@@ -366,6 +369,11 @@ def create_app(
   app = FastAPI(title="Document verification node", lifespan=lifespan)
   app.state.context = context
   app.state.authenticator = context.accounts  # used by node.api.security (Epic 3b)
+
+  async def on_denied(request: Request, principal: Principal, code: str) -> None:
+    await context.accounts.audit_denied(principal, code, source_ip(request))
+
+  app.state.on_denied = on_denied  # `authz_denied` entries (FR-15)
   app.state.engine = engine
   app.state.manager = manager
   app.state.receiver = receiver
@@ -380,6 +388,7 @@ def create_app(
   app.include_router(documents_router)
   app.include_router(metrics_router)
   app.include_router(auth_router)
+  app.include_router(admin_router)
   app.include_router(ws_blocks_router)
   # Every request body is capped (DEFAULT_BODY_LIMIT unless listed). JSON escapes can inflate
   # metadata up to ~3x its canonical size; 4x plus slack is safe for /documents.

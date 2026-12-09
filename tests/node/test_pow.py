@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
+from auth_helpers import authorize
 from chain_factory import _record, pow_block
 from fastapi.testclient import TestClient
 from node_helpers import NodeEnv
@@ -34,7 +35,7 @@ def _env(node_env: NodeEnv, difficulty: int = 1, mode: str = "pow") -> dict[str,
 def _serve(env: dict[str, str]) -> Iterator[tuple[TestClient, NodeContext]]:
   app = create_app(load_config(env))
   with TestClient(app) as client:
-    yield client, app.state.context
+    yield authorize(client), app.state.context
 
 
 def _wait(condition: Callable[[], bool], timeout: float = 10.0) -> None:

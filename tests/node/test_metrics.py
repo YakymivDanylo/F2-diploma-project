@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Iterator
 
+from auth_helpers import authorize
 from fastapi.testclient import TestClient
 from node_helpers import NodeEnv
 
@@ -21,7 +22,7 @@ def _serve(
     env["EXPECTED_DIFFICULTY"] = str(difficulty)
   app = create_app(load_config(env), mine=mine)
   with TestClient(app) as client:
-    yield client, app.state.context
+    yield authorize(client), app.state.context
 
 
 def _wait(condition: Callable[[], bool], timeout: float = 10.0) -> None:

@@ -150,3 +150,72 @@ def fail_on(event: str, original: Any) -> Any:
     return original(fields)
 
   return append
+
+
+# --- migration of the pre-Epic-3b tests: `POST /documents` needs an issuer session ---------
+
+TEST_ISSUER = "issuer-test"
+TEST_ISSUER_PASSWORD = "issuer-test-password"
+
+
+def provision_issuer(app: Any) -> None:
+  """Create the test issuer in the node's own accounts directory with the node's hasher
+  (exit 1 = already present, e.g. after a restart on the same directory)."""
+  service = app.state.context.accounts
+  code = cli.main(
+    [
+      "--accounts-dir",
+      str(service.directory),
+      "create",
+      "--role",
+      "issuer",
+      "--username",
+      TEST_ISSUER,
+      "--password-stdin",
+    ],
+    stdin=io.BytesIO(TEST_ISSUER_PASSWORD.encode() + b"\n"),
+    stdout=io.StringIO(),
+    stderr=io.StringIO(),
+    env={},
+    hasher=service._hasher,
+    cli_user=lambda: "tester",
+    platform="linux",
+  )
+  assert code in (0, 1)
+
+
+def _login_body() -> dict[str, str]:
+  return {"username": TEST_ISSUER, "password": TEST_ISSUER_PASSWORD}
+
+
+def issuer_headers(client: TestClient) -> dict[str, str]:
+  """`Authorization` of a logged-in issuer on the node behind `client` (cached per app)."""
+  app: Any = client.app
+  token = getattr(app.state, "test_issuer_token", None)
+  if token is None:
+    provision_issuer(app)
+    response = client.post("/auth/login", json=_login_body())
+    assert response.status_code == 200, response.text
+    token = app.state.test_issuer_token = response.json()["token"]
+  return bearer(token)
+
+
+def authorize(client: TestClient) -> TestClient:
+  """Send the test issuer's token on every request of `client`."""
+  client.headers.update(issuer_headers(client))
+  return client
+
+
+async def issuer_headers_async(app: Any) -> dict[str, str]:
+  """The same for an in-process cluster node driven through `httpx.ASGITransport`."""
+  import httpx
+
+  token = getattr(app.state, "test_issuer_token", None)
+  if token is None:
+    provision_issuer(app)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://node") as client:
+      response = await client.post("/auth/login", json=_login_body())
+    assert response.status_code == 200, response.text
+    token = app.state.test_issuer_token = response.json()["token"]
+  return bearer(token)

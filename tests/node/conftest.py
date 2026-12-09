@@ -75,3 +75,11 @@ def boot() -> Iterator[Callable[[dict[str, str]], NodeContext]]:
   yield _boot
   for context in contexts:
     context.close()
+
+
+@pytest.fixture(autouse=True)
+def _cheap_node_hasher(fast_hash: None) -> None:  # noqa: F811 - the imported fixture
+  """Every node booted by a test hashes with cheap Argon2id parameters (logins of the
+  migrated pre-Epic-3b tests stay fast); `[REAL-HASH]` tests patch the production hasher back
+  in explicitly (`test_auth_uvicorn.py`), and `make_hasher()` itself is pinned by
+  `test_accounts_passwords.py`."""

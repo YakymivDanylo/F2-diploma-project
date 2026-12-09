@@ -9,15 +9,19 @@ from __future__ import annotations
 
 import logging
 import time
+import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Path, Request
+from fastapi import APIRouter, Depends, Path, Request
 from pydantic import BaseModel, ConfigDict
 
 from blockchain_core import build_proof, create_document_record
 from blockchain_core.storage.chain_store import block_to_dict
+from node.accounts import Principal, Role
 from node.admission import is_known, mempool_full
+from node.api.auth import mapped
 from node.api.json_body import parse_strict
+from node.api.security import require_role, source_ip
 from node.errors import ApiError
 from node.forwarding import ForwardProtocolError, ForwardTimeout, ForwardUnavailable
 from node.patterns import HASH_PATTERN
@@ -25,6 +29,7 @@ from node.schemas import Hash64, validate_metadata_size
 
 logger = logging.getLogger("node.documents")
 router = APIRouter()
+Issuer = Annotated[Principal, Depends(require_role(Role.ISSUER))]
 
 RETRY_AFTER_SECONDS = "1"
 _RETRY = {"Retry-After": RETRY_AFTER_SECONDS}
@@ -100,12 +105,33 @@ _SUBMIT_BODY_SCHEMA = {
 @router.post(
   "/documents", status_code=202, response_model=SubmitAck, openapi_extra=_SUBMIT_BODY_SCHEMA
 )
-async def submit_document(request: Request) -> SubmitAck:
+async def submit_document(request: Request, principal: Issuer) -> SubmitAck:
+  """Order (PRD §3b FR-13): size (middleware) -> session, pending change, role (dependency)
+  -> strict body + metadata size -> fail-closed `issue_requested` -> readiness and the
+  unchanged Epic 3 path -> `issue_result` for every outcome. The audit appends run on the
+  accounts executor, never while `submission_lock` is held."""
   body = parse_strict(await request.body(), request.headers.get("content-type"), SubmitRequest)
   context = request.app.state.context
+  validate_metadata_size(body.metadata, context.config.max_metadata_bytes)  # D-1: before readiness
+  accounts = context.accounts
+  request_id, address = str(uuid.uuid4()), source_ip(request)
+  await mapped(request, accounts.issue_requested(principal, body.hash, request_id, address))
+  status, error_code = 500, "internal_error"  # an unhandled exception (D-4)
+  try:
+    ack = await _submit(request, context, body)
+    status, error_code = 202, None
+    return ack
+  except ApiError as exc:
+    status, error_code = exc.status_code, exc.code
+    raise
+  finally:
+    await accounts.issue_result(principal, body.hash, request_id, address, status, error_code)
+
+
+async def _submit(request: Request, context: Any, body: SubmitRequest) -> SubmitAck:
+  """The Epic 3 submission path, unchanged: readiness, the critical section, forwarding."""
   if not request.app.state.accepting:
     raise _retryable("not_ready", "the node is starting up or shutting down")
-  validate_metadata_size(body.metadata, context.config.max_metadata_bytes)
   if not context.validity_cache.snapshot.chain_valid:
     # An invalid chain cannot be extended: queueing would accept records that never land.
     raise _retryable("chain_invalid", "the local chain is invalid, see GET /node/info")

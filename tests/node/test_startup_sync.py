@@ -16,6 +16,7 @@ from typing import Any
 
 import httpx
 import pytest
+from auth_helpers import issuer_headers_async
 from chain_factory import pbft_chain, pow_chain, save_chain
 from fastapi import FastAPI
 from network_helpers import LoopbackNetwork, fast_sleep, until
@@ -64,12 +65,17 @@ def _app(
 
 
 def _client(app: FastAPI) -> httpx.AsyncClient:
-  return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://node1")
+  client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://node1")
+  client.node_app = app  # type: ignore[attr-defined]  # whose issuer token `_submit` sends
+  return client
 
 
-def _submit(client: httpx.AsyncClient, seed: int) -> Any:
+async def _submit(client: httpx.AsyncClient, seed: int) -> Any:
   digest = sha256_hex(f"startup-{seed}".encode())
-  return client.post("/documents", json={"hash": digest, "metadata": {"seed": seed}})
+  headers = await issuer_headers_async(client.node_app)  # type: ignore[attr-defined]
+  return await client.post(
+    "/documents", json={"hash": digest, "metadata": {"seed": seed}}, headers=headers
+  )
 
 
 async def _info(client: httpx.AsyncClient) -> dict[str, Any]:

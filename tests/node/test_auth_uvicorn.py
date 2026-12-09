@@ -89,7 +89,10 @@ def test_every_failure_costs_one_verification_tc_ac_5_11(
       assert hasher.verifications - before == 1, username
 
 
-def test_unknown_user_is_not_faster_tc_ac_5_12(node_env: NodeEnv) -> None:
+def test_unknown_user_is_not_faster_tc_ac_5_12(
+  node_env: NodeEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  monkeypatch.setattr("node.accounts.service.make_hasher", make_hasher)
   env = _env(node_env, LOGIN_MAX_FAILURES_PER_USERNAME="100", LOGIN_MAX_FAILURES_PER_IP="100")
   secret = add_account(env, "reg1", hasher=REAL)
   app = create_app(load_config(env), mine=False)
