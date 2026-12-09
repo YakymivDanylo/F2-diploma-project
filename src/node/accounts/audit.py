@@ -114,6 +114,8 @@ class VerifyResult:
   ok: bool
   line_no: int  # last good line when ok, else the first bad line
   reason: str = ""
+  head_hash: str = GENESIS_PREV_HASH  # `entry_hash` of the last good line
+  fragment: int = 0  # torn tail only: bytes after the last newline
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,18 +227,18 @@ def verify_file(path: Path) -> VerifyResult:
     for raw in lines:
       line_no += 1
       if not raw.endswith(b"\n"):
-        return VerifyResult(False, line_no, "torn tail")
+        return VerifyResult(False, line_no, "torn tail", prev, len(raw))
       entry, reason = _check_line(raw[:-1])
       if entry is None:
-        return VerifyResult(False, line_no, reason)
+        return VerifyResult(False, line_no, reason, prev)
       if entry["seq"] != expected_seq:
-        return VerifyResult(False, line_no, "seq gap")
+        return VerifyResult(False, line_no, "seq gap", prev)
       if entry["prev_hash"] != prev:
-        return VerifyResult(False, line_no, "prev_hash mismatch")
+        return VerifyResult(False, line_no, "prev_hash mismatch", prev)
       expected_seq, prev = expected_seq + 1, entry["entry_hash"]
   except FileNotFoundError:
     return VerifyResult(True, 0)
-  return VerifyResult(True, line_no)
+  return VerifyResult(True, line_no, "", prev)
 
 
 @dataclass(frozen=True, slots=True)
@@ -383,6 +385,9 @@ class AuditLog:
         raise TamperedLine(tail.last_line_no, "complete invalid line, refusing to repair")
       if not tail.fragment:
         return 0
+      checked = verify_file(self.path)  # the WHOLE prefix, under the same lock
+      if not checked.ok and checked.reason != "torn tail":
+        raise TamperedLine(checked.line_no, f"{checked.reason}, refusing to repair")
       size = self.path.stat().st_size
       with open(self.path, "r+b") as handle:
         handle.truncate(size - tail.fragment)

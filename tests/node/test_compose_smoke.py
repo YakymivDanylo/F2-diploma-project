@@ -336,3 +336,77 @@ def test_example_registries_are_committed_and_load() -> None:
   assert (validators.n, validators.f) == (4, 1)
   assert len(issuers.entries) == 4
   assert "PRIVATE" not in (ROOT / "config" / "validators.example.json").read_text("utf-8")
+
+
+# --- Epic 3b: offline account administration, one service per node (TC-AC-21.2, 17.11) ---
+
+ACCOUNT_SERVICES = [f"accounts-{name}" for name in NODES]
+
+
+def _volumes(service: dict) -> list[str]:
+  return [str(v).split(":", 1)[0] for v in service.get("volumes", [])]
+
+
+def test_one_accounts_service_per_node_tc_ac_21_2(compose: dict) -> None:
+  services = compose["services"]
+  assert [name for name in services if name.startswith("accounts")] == ACCOUNT_SERVICES
+  assert "accounts" not in services  # no single service taking the node as an argument
+  shapes = []
+  for node in NODES:
+    service = services[f"accounts-{node}"]
+    assert service["profiles"] == ["accounts"]
+    assert service["network_mode"] == "none"
+    assert service["restart"] == "no"
+    assert _volumes(service) == [f"{node}-data"]
+    assert service["volumes"] == [f"{node}-data:/data"]
+    assert _env(service) == {"ACCOUNTS_DIR": "/data/accounts"}
+    assert service["entrypoint"][:5] == [
+      "setpriv",
+      "--reuid=10001",
+      "--regid=10001",
+      "--clear-groups",
+      "--inh-caps=-all",
+    ]
+    assert service["entrypoint"][5:] == ["python", "-m", "node.accounts"]
+    assert service["cap_drop"] == ["ALL"] and set(service["cap_add"]) == {"SETUID", "SETGID"}
+    assert "no-new-privileges:true" in service["security_opt"]
+    assert "ports" not in service and "networks" not in service
+    shapes.append({k: v for k, v in service.items() if k != "volumes"})
+  assert all(shape == shapes[0] for shape in shapes)  # one shared anchor
+
+
+def test_each_data_volume_is_shared_only_by_its_node_and_accounts_service(compose: dict) -> None:
+  for node in NODES:
+    users = sorted(
+      name
+      for name, service in compose["services"].items()
+      if name != "init" and f"{node}-data" in _volumes(service)
+    )
+    assert users == sorted([node, f"accounts-{node}"])
+
+
+def test_node_accounts_dir_defaults_into_its_own_volume(compose: dict) -> None:
+  for node in NODES:
+    env = _env(_svc(compose, node))
+    assert env["CHAIN_PATH"] == "/data/chain.json"  # accounts default: /data/accounts
+    assert "ACCOUNTS_DIR" not in env or env["ACCOUNTS_DIR"] == "/data/accounts"
+
+
+def test_no_password_or_token_literals_tc_ac_17_11() -> None:
+  import re
+
+  sources = [ROOT / "docker-compose.yml", ROOT / "README.md"]
+  sources += [p for p in (ROOT / "docker").iterdir() if p.is_file()]
+  sources += list((ROOT / "src").rglob("*.py"))
+  name = r"\b[A-Z_]*(PASSWORD|TOKEN|SECRET)[A-Z_]*"
+  argument = r"|--password(?!-stdin)[ =]\S+"
+  # config files: `ADMIN_PASSWORD=...` / `TOKEN: ...`; Python: a string literal bound to such a
+  # constant (a compiled pattern such as `_TOKEN = re.compile(...)` or a snake_case enum label
+  # such as `PASSWORD_CHANGED = "password_changed"` is not a credential)
+  in_config = re.compile(name + r"\s*[=:]\s*['\"]?[^\s'\"$]{4,}" + argument)
+  in_python = re.compile(name + r"\s*=\s*['\"](?![a-z_]+['\"])[^'\"]{4,}['\"]" + argument)
+  for path in sources:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    forbidden = in_python if path.suffix == ".py" else in_config
+    for match in forbidden.finditer(text):
+      raise AssertionError(f"{path.name}: possible credential literal {match.group(0)[:40]!r}")
