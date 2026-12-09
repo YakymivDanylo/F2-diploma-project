@@ -73,4 +73,4 @@ def boot() -> Iterator[Callable[[dict[str, str]], NodeContext]]:
 
   yield _boot
   for context in contexts:
-    context.store.close()
+    context.close()

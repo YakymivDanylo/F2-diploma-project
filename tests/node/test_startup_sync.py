@@ -189,7 +189,7 @@ def test_tampered_persisted_chain_is_replaced_from_a_peer_before_serving(
     try:  # a restart finds a valid chain
       assert context.state.restored.valid and len(context.current_blocks()) == 7
     finally:
-      context.store.close()
+      context.close()
 
   run(go())
 
@@ -265,7 +265,7 @@ def test_init_chain_is_ignored_when_a_chain_is_persisted(node_env: NodeEnv, boot
       async with _client(app) as client:
         assert (await _info(client))["tip_index"] == 3
 
-  context.store.close()
+  context.close()
   run(go())
   assert Path(node_env.env["CHAIN_PATH"]).read_bytes() == before  # not re-initialised
 

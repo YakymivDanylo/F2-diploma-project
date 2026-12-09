@@ -23,6 +23,7 @@ from blockchain_core import (
 from blockchain_core.keys import PublicKey
 from blockchain_core.storage.chain_store import SharedKeyMaterialError
 from blockchain_core.storage.key_store import KeyStoreInsecureError
+from node.accounts import AccountService, NodeLockTaken
 from node.chain_state import ChainState
 from node.config import NodeConfig
 from node.forwarding import (
@@ -76,6 +77,14 @@ class NodeContext:
   metrics: MetricsRecorder
   gateway: ValidationGateway
   chain_state: ChainState  # the only owner of the live chain (UC-17)
+  accounts: AccountService  # Epic 3b: issuer/operator accounts of this node (holds node.lock)
+
+  def close(self) -> None:
+    """Idempotent: release the accounts store (node.lock), then the chain store."""
+    try:
+      self.accounts.close()
+    finally:
+      self.store.close()
 
   def current_blocks(self) -> tuple[Block, ...]:
     """A consistent view of the live chain (the stored copy while it is invalid)."""
@@ -240,6 +249,10 @@ def build_node_context(
       **({} if now_ms is None else {"now_ms": now_ms}),
     )
     validation = _apply_future_cap(gateway, blocks, validation)
+    try:  # right after the chain store; store problems degrade, never abort (FR-22)
+      accounts = AccountService.open(config.accounts_dir, config.auth, wall_ms=wall_ms)
+    except NodeLockTaken as exc:
+      raise BootError(str(exc)) from exc
   except Exception:
     store.close()
     raise
@@ -291,4 +304,5 @@ def build_node_context(
     metrics=MetricsRecorder(),
     gateway=gateway,
     chain_state=chain_state,
+    accounts=accounts,
   )

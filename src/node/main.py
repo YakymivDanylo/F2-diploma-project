@@ -240,7 +240,7 @@ def create_app(
         reset_byzantine_events=config.byzantine_reset_on_boot,
       )
     except Exception:
-      context.store.close()  # the boot failed: release the chain store lock
+      context.close()  # the boot failed: release node.lock and the chain store lock
       raise
     engine = pbft_engine
 
@@ -360,10 +360,11 @@ def create_app(
         await asyncio.gather(task, return_exceptions=True)
       if own_fetcher is not None:
         own_fetcher.close()
-      context.store.close()
+      context.close()  # after every background task: accounts (node.lock), then the store
 
   app = FastAPI(title="Document verification node", lifespan=lifespan)
   app.state.context = context
+  app.state.authenticator = context.accounts  # used by node.api.security (Epic 3b)
   app.state.engine = engine
   app.state.manager = manager
   app.state.receiver = receiver

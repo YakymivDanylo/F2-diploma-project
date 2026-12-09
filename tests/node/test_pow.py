@@ -106,7 +106,7 @@ def _run(node_env: NodeEnv, scenario: Callable[[NodeContext, PowEngine], Any], *
       return await scenario(context, engine)
     finally:
       await engine.stop()
-      context.store.close()
+      context.close()
 
   return asyncio.run(go())
 
@@ -255,7 +255,11 @@ def test_engine_rejects_nonsense_options(node_env: NodeEnv, boot) -> None:
     PowEngine(context, attempts_per_poll=0)
   with pytest.raises(ValueError):
     PowEngine(context, max_batch=0)
-  other = {**_env(node_env, mode="pbft"), "CHAIN_PATH": str(node_env.root / "other.json")}
+  other = {
+    **_env(node_env, mode="pbft"),
+    "CHAIN_PATH": str(node_env.root / "other.json"),
+    "ACCOUNTS_DIR": str(node_env.root / "accounts-other"),  # node.lock is per directory
+  }
   pbft = boot(other)
   with pytest.raises(ValueError):
     PowEngine(pbft)
