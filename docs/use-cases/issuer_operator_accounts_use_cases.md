@@ -7,6 +7,8 @@
 > Created 2026-12-08: UC-AC-1 through UC-AC-21 for Epic 3b. This is a NEW file (no existing use-case file covers authentication, accounts or audit). It amends, but does not renumber, `consensus_network_use_cases.md` UC-4 (`POST /documents`, now authenticated; see UC-AC-10) and `web_interface_use_cases.md` (the "no authentication system" sentence there is superseded by this epic; the SPA login flow is specified in Epic 4 FR-8 and is out of scope of this file except where a UC states the API contract the SPA relies on).
 >
 > Updated 2026-12-08 (revision 2, after architecture review, verdict PASS WITH CHANGES): added UC-AC-22 through UC-AC-25 (`audit-repair` CLI, atomic state change with audit, cross-process consistency and single node instance, transport source IP and proxy headers). Rewrote UC-AC-4 (error flows E1-E6, EC5) and UC-AC-20 around auth-degraded mode (account-store problems never abort node boot; a taken `node.lock` is the only account-related `BootError`). Changed in every affected UC: authentication before body parsing with strict duplicate-key parsing, 4 KiB prefix body limits for `/auth/*` and `/admin/*`, password length in Unicode code points, username regex-then-lower, sliding-window limiter, audit placement and requested/result pairs in `POST /documents`, atomic state change plus audit with rollback, best-effort versus fail-closed events, torn-tail handling, head-seq regression, `Retry-After` values, idempotent disable/enable, new-equals-current password, account object shape, `/admin/audit` paging and filter, `Authorization` header grammar (UC-AC-8-E3 fixed), `--no-proxy-headers`, CLI argparse hardening, compose services `accounts-node1..4`, Windows permission WARNING, CORS narrowing, `no-store` on 413, rate-limited 401 WARNING. The section "Assumptions and open points" is replaced by "Resolved decisions" (OQ ids kept). UC and flow IDs are stable: nothing was renumbered, new IDs were appended.
+>
+> Updated 2026-12-09 (revision 3, as built, D3b doc sync after Slices 3b-1…3b-9): the binding implementation decisions B-2…B-9 are applied (UC-AC-4 step 5 and E2, UC-AC-12-E9, UC-AC-13-E5, UC-AC-14-E8, UC-AC-22, UC-AC-25-EC4); the traceability table now cites PRD v2.4 FR numbers (FR-1..FR-22); the derived details D-1..D-12 are confirmed as implemented. No UC or flow ID was renumbered.
 
 This document covers staff accounts (roles `issuer` and `operator`), the CLI bootstrap, login and Bearer sessions, authorization of `POST /documents` and `/admin/*`, the local tamper-evident audit log and its repair, the auth-degraded mode, and the explicit guarantee that public verification, node-to-node channels and the chain itself are unchanged. Accounts live on each institution's own node; there is no central account service and no replication.
 
@@ -257,7 +259,7 @@ While only the AUDIT log is unavailable (accounts and sessions fine): `GET /auth
 2. Node opens the account service after the chain store: takes the exclusive `ACCOUNTS_DIR/node.lock` (a taken lock is the only account-related `BootError`, UC-AC-4-E7), creates the accounts dir with mode `0700` if it is missing, checks permissions on POSIX (dir `0700`, files `0600`, no group/other access, no symlinks), and loads `accounts.json` (checks `format_version == 1`).
 3. Node loads `sessions.json`, purges expired sessions, and generates the dummy Argon2id hash used for timing equalisation (FR-9) with the production parameters (explicit RFC 9106 low-memory profile).
 4. Node reads the last entry of `audit.log`, verifies its `seq`, `entry_hash` and exact canonical bytes and that the file ends with `\n`, and remembers the head `seq` in memory (FR-15.3, UC-AC-14-E8).
-5. Node counts ACTIVE operator accounts; if there are none it logs the WARNING "no operator account exists; create one with python -m node.accounts create --role operator". On Windows it logs one WARNING that permissions are not checked (UC-AC-4-EC6).
+5. Node counts ACTIVE operator accounts; if there are none it logs the WARNING "no active operator account exists; create one with python -m node.accounts create --role operator". On Windows it logs one WARNING that permissions are not checked (UC-AC-4-EC6).
 6. Node serves requests; unexpired sessions from `sessions.json` are valid (UC-AC-7-A2).
 
 **Postconditions**: Node ready; account store, sessions and audit head are in memory; the chain, consensus and public endpoints are unaffected by account-store content. `open()` never raises on store problems (only on a taken `node.lock`); every store problem leaves the node running in auth-degraded mode (see the response matrix in the common conventions).
@@ -274,7 +276,7 @@ While only the AUDIT log is unavailable (accounts and sessions fine): `GET /auth
 ### Error Flows
 
 - **UC-AC-4-E1: `accounts.json` exists but cannot be parsed** — the node does NOT abort: it boots in auth-degraded mode, logs ERROR naming the file and the parse problem with a hint, no key material or hashes in the message (OQ-3). Login, issuance with a syntactically valid Bearer and `/admin/*` answer `503 auth_store_unavailable` (`Retry-After: 5`); consensus, sync and all GETs work. The corrupt file is never treated as "no accounts" and no access is ever granted.
-- **UC-AC-4-E2: Unknown `format_version`** in `accounts.json` or `sessions.json` — degraded mode with ERROR naming the file and the version; same responses as E1. (For `sessions.json` the ERROR is logged; see E6 for the empty-session behaviour of a corrupt, but known-version, file.)
+- **UC-AC-4-E2: Unknown `format_version`** in `accounts.json` — degraded mode with ERROR naming the file and the version; same responses as E1. A `sessions.json` with an unknown `format_version` is treated like an unparseable one (E6): ERROR log and an empty session set, the node is NOT degraded (binding decision B-2, PRD v2.4 FR-6/FR-11/FR-22).
 - **UC-AC-4-E3: Insecure permissions on POSIX** — dir or any file group/other readable or writable, or a symlink: the node does not read the files, boots in auth-degraded mode and logs ERROR naming the path and the `chmod` fix (FR-17). The CLI, in contrast, refuses with exit `2` (UC-AC-1-E8).
 - **UC-AC-4-E4: Audit tail damaged** — last line has wrong `seq` or `entry_hash`, is non-canonical, is a torn fragment without `\n`, or is unparseable: the node boots with the audit marked unavailable (audit-degraded): login, issuance (after validation), account state changes and `GET /admin/audit` answer `503 audit_unavailable` (`Retry-After: 5`); ERROR names the line number and the hint (`audit-verify`; `audit-repair` when the tail is an incomplete fragment, UC-AC-22). The rest of the node runs normally (FR-15.3, AC-11).
 - **UC-AC-4-E5: Invalid configuration value** — boot aborted with `ConfigError` naming the variable (UC-AC-18). For `ACCOUNTS_DIR` this means ONLY: empty value, or an existing path that is not a directory.
@@ -746,7 +748,7 @@ Account object (binding, OQ-15): `{account_id, username, role, status, must_chan
 - **UC-AC-12-E6: Validation `422 validation_error`** — username pattern/length, password 12-128 code points, password equals username, lone surrogate in a password, missing field, unknown field, duplicate key, wrong types, non-JSON content type. A `role` field (any value, including `operator` and `issuer`) is `422`; there is no way to create an operator over HTTP (AC-3).
 - **UC-AC-12-E7: Malformed `account_id`** (not a UUID) -> `422`; unknown UUID -> `404 not_found`.
 - **UC-AC-12-E8: Body above 4 KiB** -> `413 payload_too_large` (with `no-store`), before authentication.
-- **UC-AC-12-E9: `limit` outside 1..`MAX_PAGE_SIZE` or non-integer `limit/offset`** -> `422`.
+- **UC-AC-12-E9: `limit` outside 1..`MAX_PAGE_SIZE` or non-integer `limit/offset`** -> `422` (never clamped). An OMITTED `limit` means `min(100, MAX_PAGE_SIZE)` (B-4).
 - **UC-AC-12-E10: Store unwritable** -> `503 auth_store_unavailable`; no partial change.
 - **UC-AC-12-E11: No public registration** — `POST /auth/register`, `POST /accounts`, `POST /admin/accounts` without credentials, and `DELETE /admin/accounts/{id}` do not create or delete anything: `404`/`405`/`401` as applicable; the OpenAPI schema lists no registration or deletion endpoint (AC-3).
 - **UC-AC-12-E12: Hash slot not obtained in 2 s** — `POST /admin/accounts` and `.../reset-password` return `503 login_busy` with `Retry-After: 1`; no state change (OQ-13).
@@ -804,7 +806,7 @@ Account object (binding, OQ-15): `{account_id, username, role, status, must_chan
 - **UC-AC-13-E2: No/invalid token** — `401 unauthenticated`.
 - **UC-AC-13-E3: Unknown `event` value** — `422 validation_error` listing nothing sensitive; the known names include `audit_tail_repaired`.
 - **UC-AC-13-E4: `account_id` not a UUID** — `422`.
-- **UC-AC-13-E5: `limit` 0, negative, above `MAX_PAGE_SIZE` (rejected, not clamped), or non-integer; negative or non-integer `offset`** — `422`.
+- **UC-AC-13-E5: `limit` 0, negative, above `MAX_PAGE_SIZE` (rejected, not clamped), or non-integer; negative or non-integer `offset`** — `422`. An OMITTED `limit` means `min(50, MAX_PAGE_SIZE)` (B-4).
 - **UC-AC-13-E6: Operator with `must_change_password=true`** — `403 password_change_required`.
 - **UC-AC-13-E7: Audit file unreadable or damaged at runtime** — `503 audit_unavailable` with `Retry-After: 5` (OQ-3); the same answer while the audit is degraded by a torn tail or regression.
 - **UC-AC-13-E8: Account store unavailable** — a valid operator token cannot be validated: `503 auth_store_unavailable`.
@@ -860,7 +862,7 @@ Account object (binding, OQ-15): `{account_id, username, role, status, must_chan
 - **UC-AC-14-E5: Append failure leaves a partial line** (short write on a full disk) — the writer reports the failure; there is no automatic repair or truncation by the node: the file now ends without `\n`, every later append is refused (`audit_unavailable`, ERROR with line number) until the operator runs `audit-repair` (UC-AC-22). The chain never silently continues after a fragment (OQ-5).
 - **UC-AC-14-E6: Host attacker rewrites all entries consistently** — not detected (L1, L6); the test documents the limitation.
 - **UC-AC-14-E7: Tail truncation / file deletion while the node is stopped** — not detected by the hash chain alone (documented limitation L6, OQ-2); `audit-verify` and boot succeed on the shorter chain.
-- **UC-AC-14-E8: Head-seq regression at runtime** — the node holds head `seq = N`; the file is truncated to fewer than N entries while the node runs; at the next append (under the lock) the on-disk `seq` is lower: the append is refused with `audit_unavailable`, an ERROR announces suspected tampering, issuance and the other fail-closed events answer `503`; the node stays audit-degraded for the rest of the process lifetime (a restart re-baselines from disk, which is the documented residual of L6; D-5, OQ-2).
+- **UC-AC-14-E8: Head-seq regression at runtime** — the node holds head `seq = N`; the file is truncated to fewer than N entries while the node runs; at the next append (under the lock) the on-disk `seq` is lower: the append is refused with `audit_unavailable`, an ERROR announces suspected tampering, issuance and the other fail-closed events answer `503`; the node stays audit-degraded for the rest of the process lifetime (a restart re-baselines from disk, which is the documented residual of L6; D-5, OQ-2). `audit-repair` (UC-AC-22) does NOT clear this state; only a restart does (B-5).
 - **UC-AC-14-E9: A complete but invalid last line (ends with `\n`)** — treated as tampering, never repaired by `audit-repair` (UC-AC-22-E1); the operator archives the file and starts a new log following the README runbook.
 
 ### Edge Cases
@@ -1369,7 +1371,7 @@ Account object (binding, OQ-15): `{account_id, username, role, status, must_chan
 - **UC-AC-25-EC1**: `X-Real-IP`, `Forwarded` (RFC 7239) and multiple `X-Forwarded-For` values are ignored equally.
 - **UC-AC-25-EC2**: IPv6 transport addresses are stored in the canonical string form in `source_ip` and used as one key per address.
 - **UC-AC-25-EC3**: No `TRUSTED_PROXIES` setting exists in this epic; trusting a TLS reverse proxy is an Epic 6 obligation recorded in the cross-epic impact (OQ-16).
-- **UC-AC-25-EC4**: When the transport address is unavailable, `source_ip` is `null` in the audit entry (schema allows null) and the node does not crash (D-12).
+- **UC-AC-25-EC4**: When the transport address is unavailable, `source_ip` is `null` in the audit entry (schema allows null) and the node does not crash (D-12); the login limiter puts every such request into ONE bounded IP key `"<unknown>"` (B-6), and a lockout of that shared key is logged as a WARNING.
 
 ### Data Requirements
 
@@ -1381,37 +1383,37 @@ Account object (binding, OQ-15): `{account_id, username, role, status, must_chan
 
 ## Traceability: Use Cases to PRD Epic 3b
 
-FR and AC numbers are those of PRD v2.2 section 3b. Items that the PRD v2.3 adds from the architecture review are referenced by name (the numbers are not yet fixed) and marked "v2.3".
+FR numbers are those of PRD v2.4 section 3b (FR-1..FR-22; v2.3 added FR-22 and extended FR-3/FR-15 without renumbering). AC numbers count the Epic 3b acceptance checklist in order.
 
 | UC | Title | PRD FR | PRD AC |
 | --- | --- | --- | --- |
-| UC-AC-1 | CLI bootstrap of the first operator | FR-2, FR-3, FR-5, FR-6, FR-7, FR-15, FR-17; v2.3: CLI argparse hardening, accounts dir resolution, atomic state change plus audit | AC-1, AC-2, AC-13 |
-| UC-AC-2 | CLI local administration | FR-2, FR-3, FR-5, FR-11, FR-15; v2.3: idempotent disable/enable, last-operator rule | AC-2, AC-3 |
-| UC-AC-3 | CLI `audit-verify` | FR-3, FR-15.3; v2.3: canonical-bytes verification, tail-truncation limitation | AC-2, AC-11 |
-| UC-AC-4 | Node boot with the account store | FR-3, FR-6, FR-9, FR-11, FR-15.3, FR-17, FR-18, NFR availability; v2.3: auth-degraded mode, `node.lock`, zero ACTIVE operators | AC-11, AC-13, AC-15 |
-| UC-AC-5 | Login | FR-7, FR-8, FR-9, FR-11; v2.3: code-point password length, lone surrogates, username regex-then-lower, dummy-hash path for invalid usernames | AC-1, AC-4 |
-| UC-AC-6 | Rate limiting and lockout | FR-9, FR-10, FR-12; v2.3: sliding-window semantics, `Retry-After` rules | AC-5 |
-| UC-AC-7 | Session lifecycle | FR-11, FR-12; v2.3: `sessions_valid_after = now_ms + 1`, change key with inode, logout persistence failure | AC-7 |
-| UC-AC-8 | Logout and `/auth/me` | FR-12, FR-15; v2.3: Authorization header grammar | AC-7, AC-17 |
-| UC-AC-9 | Change password, forced change | FR-5, FR-11, FR-12, FR-13; v2.3: new equals current, auth before parse | AC-8 |
-| UC-AC-10 | Issuance authorization order | FR-1, FR-13, FR-14, FR-16; v2.3: validation before `issue_requested`, audit outside `submission_lock` | AC-6, AC-9 |
-| UC-AC-11 | Issuance audit, fail-closed | FR-15.1, FR-15.2, FR-15.4; v2.3: requested/result pairs for every post-validation outcome, `authz_denied` | AC-10 |
-| UC-AC-12 | Operator HTTP account management | FR-1, FR-2, FR-4, FR-5, FR-11, FR-13; v2.3: account object shape, `login_busy` on hashing endpoints, rollback | AC-3 |
-| UC-AC-13 | `GET /admin/audit` | FR-1, FR-13, FR-15.5; v2.3: paging defaults, filter semantics | AC-11 |
-| UC-AC-14 | Audit log integrity | FR-15.3, FR-15.6, FR-17; v2.3: canonical single-write lines, head-seq regression, torn tail | AC-11 |
-| UC-AC-15 | Public and node-to-node regression | FR-14, NFR compatibility; v2.3: CORS narrowing | AC-9, AC-17 |
+| UC-AC-1 | CLI bootstrap of the first operator | FR-2, FR-3 (argparse hardening, accounts dir resolution), FR-5, FR-6, FR-7, FR-15.7 (atomic state change plus audit), FR-17 | AC-1, AC-2, AC-13 |
+| UC-AC-2 | CLI local administration | FR-2, FR-3 (last-operator rule), FR-4 (idempotent disable/enable), FR-5, FR-11, FR-15 | AC-2, AC-3 |
+| UC-AC-3 | CLI `audit-verify` | FR-3, FR-15.3 (canonical-bytes verification, tail-truncation limitation L6) | AC-2, AC-11 |
+| UC-AC-4 | Node boot with the account store | FR-3, FR-6 (`node.lock`), FR-9, FR-11, FR-15.3, FR-17, FR-18, FR-22 (auth-degraded mode), NFR availability | AC-11, AC-13, AC-15 |
+| UC-AC-5 | Login | FR-5 (code-point length, regex-then-lower), FR-7, FR-8, FR-9 (dummy-hash path, lone surrogates), FR-11 | AC-1, AC-4 |
+| UC-AC-6 | Rate limiting and lockout | FR-9, FR-10 (sliding window, `Retry-After`, `"<invalid>"` / `"<unknown>"` keys), FR-12 | AC-5, AC-19 |
+| UC-AC-7 | Session lifecycle | FR-6(c) (change key), FR-11 (`sessions_valid_after = now_ms + 1`, logout persistence failure), FR-12 | AC-7 |
+| UC-AC-8 | Logout and `/auth/me` | FR-12, FR-13 (Authorization header grammar), FR-15 | AC-7, AC-22 |
+| UC-AC-9 | Change password, forced change | FR-5, FR-11, FR-12 (new equals current, check order), FR-13 (auth before parse) | AC-8 |
+| UC-AC-10 | Issuance authorization order | FR-1, FR-13 (order, D-1), FR-14, FR-15.2 (audit outside `submission_lock`), FR-16 | AC-6, AC-9 |
+| UC-AC-11 | Issuance audit, fail-closed | FR-15 (`authz_denied`), FR-15.1, FR-15.2 (requested/result pairs), FR-15.4, FR-15.7 | AC-10 |
+| UC-AC-12 | Operator HTTP account management | FR-1, FR-2, FR-4 (account object, protected operators), FR-5, FR-7 (`login_busy`), FR-11, FR-13, FR-15.7 (rollback) | AC-3, AC-20 |
+| UC-AC-13 | `GET /admin/audit` | FR-1, FR-13, FR-15.5 (paging defaults, filters) | AC-11 |
+| UC-AC-14 | Audit log integrity | FR-15.3 (canonical single-write lines, head-seq regression, torn tail), FR-15.6, FR-17 | AC-11 |
+| UC-AC-15 | Public and node-to-node regression | FR-14, FR-19 (CORS narrowing), NFR compatibility | AC-9, AC-17 |
 | UC-AC-16 | No staff data on chain | FR-15.6, FR-16, NFR privacy | AC-12 |
-| UC-AC-17 | Secrets, log hygiene, module boundaries | FR-7, FR-11, FR-17, FR-21; v2.3: explicit Argon2 profile, no echo of CLI arguments, dependency range | AC-1, AC-13 |
-| UC-AC-18 | Boot configuration validation | FR-18; v2.3: `ACCOUNTS_DIR` ConfigError scope, `--workers 1` | AC-14 |
-| UC-AC-19 | Transport, CORS, caching, body limits | FR-8, FR-12, FR-19; v2.3: 4 KiB prefix limits, `no-store` on 413 | AC-16 |
-| UC-AC-20 | Auth-degraded mode | NFR availability, FR-6, FR-11; v2.3: auth-degraded mode | AC-15 |
-| UC-AC-21 | Demo and deployment bootstrap | FR-17, FR-20; v2.3: services `accounts-node1..4` | AC-13, AC-18 |
-| UC-AC-22 | CLI `audit-repair` | v2.3: `audit-repair` subcommand and `audit_tail_repaired` event; FR-15.3 | AC-11 |
-| UC-AC-23 | Atomic state change with audit, event policy | FR-3, FR-15; v2.3: audit failure policy (fail-closed versus best-effort events) | AC-2, AC-10, AC-11 |
-| UC-AC-24 | Cross-process consistency, single node instance | FR-6, FR-11; v2.3: `node.lock`, lock timeouts, fresh read under lock | AC-7, AC-15 |
-| UC-AC-25 | Transport source IP and proxy headers | FR-10 (transport IP), FR-15, FR-19; v2.3: `--no-proxy-headers` | AC-5, AC-13 |
+| UC-AC-17 | Secrets, log hygiene, module boundaries | FR-3 (no echo of CLI arguments), FR-7 (explicit Argon2 profile), FR-11, FR-17, FR-21 (dependency range), NFR architecture | AC-1, AC-13 |
+| UC-AC-18 | Boot configuration validation | FR-18 (`ACCOUNTS_DIR` `ConfigError` scope), FR-19 (`--workers 1`) | AC-14 |
+| UC-AC-19 | Transport, CORS, caching, body limits | FR-8, FR-12, FR-13, FR-19 (4 KiB prefix limits, `no-store` on 413) | AC-16, AC-17 |
+| UC-AC-20 | Auth-degraded mode | FR-6, FR-11, FR-22, NFR availability | AC-15 |
+| UC-AC-21 | Demo and deployment bootstrap | FR-17, FR-20 (services `accounts-node1..4`) | AC-13, AC-21, AC-23 |
+| UC-AC-22 | CLI `audit-repair` | FR-3 (`audit-repair`), FR-15 (`audit_tail_repaired`), FR-15.3 | AC-11 |
+| UC-AC-23 | Atomic state change with audit, event policy | FR-3, FR-4, FR-15.7 (fail-closed versus best-effort events) | AC-2, AC-10, AC-11, AC-18 |
+| UC-AC-24 | Cross-process consistency, single node instance | FR-6 (`node.lock`, lock timeouts, fresh read under lock), FR-11 | AC-7, AC-15, AC-18 |
+| UC-AC-25 | Transport source IP and proxy headers | FR-10 (transport IP, `"<unknown>"` key), FR-15, FR-19 (`--no-proxy-headers`) | AC-5, AC-13, AC-17 |
 
-AC mapping in order of the Epic 3b checklist: AC-1 argon2/no secrets; AC-2 CLI; AC-3 no account-creating endpoint, operator protection; AC-4 login and uniform failure; AC-5 lockout; AC-6 `POST /documents` 401/403; AC-7 session expiry/logout/revocation; AC-8 forced password change; AC-9 public/peer surfaces; AC-10 issuance audit; AC-11 audit chain and `/admin/audit`; AC-12 no staff data on chain; AC-13 permissions and log hygiene; AC-14 config; AC-15 zero operators and missing dir (auth-degraded mode in v2.3); AC-16 body limits and strict JSON; AC-17 SPA contract; AC-18 documentation.
+AC mapping in order of the Epic 3b checklist (PRD v2.4, 23 items): AC-1 argon2/no secrets; AC-2 CLI; AC-3 no account-creating endpoint, operator protection; AC-4 login and uniform failure; AC-5 lockout; AC-6 `POST /documents` 401/403; AC-7 session expiry/logout/revocation; AC-8 forced password change; AC-9 public/peer surfaces; AC-10 issuance audit; AC-11 audit chain and `/admin/audit`; AC-12 no staff data on chain; AC-13 permissions and log hygiene; AC-14 config; AC-15 zero operators and auth-degraded mode; AC-16 body limits and strict JSON; AC-17 transport (proxy headers, CORS, `no-store`); AC-18 cross-process consistency and `node.lock`; AC-19 login hardening; AC-20 admin semantics; AC-21 compose; AC-22 SPA contract (Epic 4, open); AC-23 documentation.
 
 ---
 
@@ -1458,7 +1460,7 @@ Other binding decisions from the review (section 1 and "Other decisions"), with 
 | CORS narrowed to `["Authorization", "Content-Type"]`; unauthenticated 401s counted and logged as a rate-limited WARNING (one line per 60 s with a counter); `--workers 1` invariant | UC-AC-8, UC-AC-15, UC-AC-19, UC-AC-24 |
 | Module layout and dependency direction (`node.accounts` free of FastAPI/Starlette; `blockchain_core` untouched) enforced by an AST import test | UC-AC-17-A4 |
 
-### Derived details (to confirm in review; not stated explicitly by the architecture review)
+### Derived details (accepted 2026-12-08 with the binding decisions B-1…B-9; implemented and tested in Slices 3b-1…3b-9)
 
 - **D-1** — Because `issue_requested` follows body validation and precedes readiness, an invalid body sent to a node that is not ready now yields `422` (previously Epic 3 listed readiness `503` before validation). Confirm the compatibility wording of PRD v2.3 AC-6 ("behaves exactly as before") against this ordering change. (UC-AC-10-E11)
 - **D-2** — Recovery from auth-degraded mode without a node restart (store re-evaluated on subsequent requests, including after `chmod` fixes and after `audit-repair`) is assumed; the review states it for runtime failures and for `audit-repair` only implicitly. If recovery after a boot-time degradation requires a restart, UC-AC-20-Primary step 5, UC-AC-22 postconditions and UC-AC-20-EC3 change accordingly. (UC-AC-20, UC-AC-22)

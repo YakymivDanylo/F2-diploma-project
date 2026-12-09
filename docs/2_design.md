@@ -395,6 +395,7 @@ flowchart TB
 | StartupCoordinator | `node/context.py` (`build_node_context`, `BootError`) і фонове завдання «go-live» у `node/main.py` | Завантаження, перевірка, обмежена початкова синхронізація, потім `serving = true`. |
 | EventBus | відсутній | Оновлення `ValidityCache` і розсилка блоків викликаються безпосередньо з `ChainState`/рушіїв. |
 | Метрики консенсусу | `node/metrics.py`, `api/metrics.py` (`GET /metrics/consensus`) | JSON-ендпоінт Епіку 3; не Prometheus. |
+| Облікові записи персоналу (Епік 3b, 2026-12-09; на цільовій діаграмі рівня 3 відсутні) | пакет `node/accounts/` (`model.py`, `store.py`, `fileio.py`, `passwords.py`, `rate_limit.py`, `sessions.py`, `audit.py`, `service.py`, `cli.py`, `__main__.py`); `node/api/security.py` (`require_role`, розбір `Authorization`, `parse_strict`), `node/api/auth.py`, `node/api/admin.py` | Пакет не імпортує FastAPI, Starlette, `node.api`, `node.consensus`, `node.network` (перевіряє AST-тест), тому CLI працює офлайн; із `blockchain_core` використовує лише `canonicalize` і `sha256_hex`. `AccountService` відкривається в `node/context.py` після сховища ланцюга, ніколи не зупиняє запуск через проблеми сховища (деградований режим), закривається при зупинці. |
 
 **Ще не реалізовано (заплановано на пізніші епіки):** підписка SPA на `/ws/blocks` з перевіркою `Origin` (`OriginGuard`; Епік 4), `RateLimitMiddleware` (Слайс 31a), експорт Prometheus `GET /metrics` і `PrometheusMetrics` (Слайс 30), TLS 1.3 (Слайси 32a/32b), `SnapshotTask` і знімки ланцюга (Слайс 33b). Docker-образ і compose-мережу з 4 вузлів реалізовано в Слайсі 19 (2026-12-01). Ці компоненти лишаються в цільовій діаграмі вище.
 
@@ -437,16 +438,17 @@ flowchart TB
 | --- | --- | --- | --- |
 | Заклад (емітент) | Підпис ECDSA P-256 (FIPS 186-5, крива secp256r1, хеш SHA-256, лише low-S) над канонічним JSON запису; перевірка за `IssuerRegistry` з урахуванням часу (`retired_at`, `revoked`) | Маршрут `POST /documents`, `blockchain_core.signing`, `KeyResolver` | Реалізовано |
 | Вузол-пір | Підпис `NodeKeyPair` на рукостисканні (`node/ws-hello/v2`), на кожному повідомленні PBFT (окремий domain tag на кожен тип) і на реєстрації піра (`node/peer-register/v1`, мітка `issued_at`) | `PeerAuthenticator` (`connection_manager.py`, `peers/attestation.py`) | Реалізовано |
+| Працівник закладу (ролі `issuer`, `operator`) | Ім'я та пароль (Argon2id, `argon2-cffi`, профіль RFC 9106 low-memory) на вузлі свого закладу; непрозорий Bearer-токен (32 випадкові байти, на сервері зберігається лише SHA-256) з абсолютним строком дії `SESSION_TTL_S`; перевірка ролі й обов'язкової зміни пароля до розбору тіла | `node.accounts` (`AccountService`, `SessionIndex`, `HashPool`), залежність `require_role` (`node/api/security.py`), маршрути `/auth/*`, `/admin/*` | Реалізовано (Епік 3b) |
 | Верифікатор | Не автентифікується: читання публічне, а результат перевіряється локально (Merkle proof і підпис запису) | SPA | Цільовий (Епік 4) |
 
-**Чому немає паролів, JWT та Argon2id.** Система не має облікових записів користувачів ([SRS п. 6.2](srs.md#62-припущення-та-рішення-щодо-обсягу)), тому немає паролів для хешування (Argon2id, Bcrypt) і сесій для токенів. JWT нічого б не доводив верифікатору: довіра до запису виникає з підпису закладу й кворуму валідаторів, а не з сесії на конкретному вузлі. Ця відсутність є прийнятим рішенням, а не пропуском: застосовувати хешування паролів немає до чого.
+**Облікові записи персоналу, але без JWT і без облікових записів верифікаторів.** З Епіку 3b ([SRS п. 3.7](srs.md#37-облікові-записи-персоналу-та-журнал-аудиту-епік-3b-v14), [п. 6.2](srs.md#62-припущення-та-рішення-щодо-обсягу)) кожен вузол зберігає облікові записи працівників СВОГО закладу локально (`ACCOUNTS_DIR`: `accounts.json`, `sessions.json`, `audit.log`); вони не реплікуються, не потрапляють у ланцюг і знімки. Паролі хешуються Argon2id (t = 3, m = 64 МіБ, p = 4) у пулі потоків поза циклом подій, не більше двох одночасно. Токен навмисно непрозорий, а не JWT: його можна миттєво відкликати (вихід, зміна чи скидання пароля, вимкнення облікового запису), і він нічого не доводить верифікатору — довіра до запису, як і раніше, виникає з підпису закладу й кворуму валідаторів. Невдалий вхід завжди дає однакову відповідь `401 invalid_credentials` з однаковим часом (фіктивна перевірка хеша для невідомого імені). Першого оператора створює CLI `python -m node.accounts` офлайн; HTTP створює лише емітентів.
 
-**Межа довіри видачі (залишковий ризик R-1).** `POST /documents` не автентифікує людину: будь-який клієнт, який досяг вузла закладу, отримує запис, підписаний ключем цього закладу. Доступ до видачі тому обмежено мережею: у демонстраційному розгортанні порти вузлів опубліковано лише на `127.0.0.1` (`docker-compose.yml`), у цільовому — лише у внутрішній мережі закладу. Технічний контроль на рівні застосунку (клієнтський сертифікат mTLS або ключ API для `POST /documents`, який перевіряє окремий Guard) потребує зміни [SRS п. 6.2](srs.md#62-припущення-та-рішення-щодо-обсягу) і винесений на рішення автора перед Епіком 6.
+**Межа довіри видачі (ризик R-1 закрито, Епік 3b, 2026-12-09).** Раніше `POST /documents` не автентифікував людину, і будь-який клієнт, що досяг вузла закладу, отримував запис, підписаний ключем закладу. Тепер видача вимагає Bearer-сесії АКТИВНОГО облікового запису ролі `issuer` цього вузла; оператор отримує `403 forbidden`, сесія з обов'язковою зміною пароля — `403 password_change_required`. Кожна видача фіксується в локальному журналі аудиту парою `issue_requested`/`issue_result` (хто, коли, з якої IP, який хеш), причому `issue_requested` пишеться ДО підписання і за неможливості запису видача відхиляється (`503 audit_unavailable`). Залишкові обмеження (L1–L11 PRD Епіку 3b): зловмисник із доступом на запис до хоста може змінити файли облікових записів або журнал; відсічення хвоста журналу, поки вузол зупинено, не виявляється; до впровадження TLS 1.3 (Епік 6) підтримується лише демонстраційна мережа на `127.0.0.1`.
 
 ### 2.4.2 Авторизація та контроль доступу до об'єктів (BOLA, BFLA)
 
-- **BOLA/IDOR не застосовні за моделлю даних.** Ресурсів, що належать користувачу, немає: кожен запис ланцюга публічний за призначенням. Ідентифікатор ресурсу `GET /documents/{hash}` — SHA-256 файлу (простір 2²⁵⁶), тому перебір ідентифікаторів не дає доступу до документа, якого перевіряючий не має.
-- **Розмежування функцій (BFLA).** Мутуючих маршрутів два: `POST /documents` (межа мережі закладу, R-1) і `POST /peers/register` (підпис ключем, який `ValidatorSet` тримає для цього `node_id`, або ключем, що реєструється, для невалідатора). Реєстрація піра не змінює `ValidatorSet` і кворум ([SRS-FUN-26](srs.md#srs-fun-26)), тому Sybil-вузол не отримує права голосу.
+- **BOLA/IDOR не застосовні до ланцюга за моделлю даних.** Ресурсів ланцюга, що належать користувачу, немає: кожен запис ланцюга публічний за призначенням; ідентифікатор працівника в запис не потрапляє. Облікові записи персоналу є ресурсами лише свого вузла: `/auth/*` діє тільки над власною сесією, а `/admin/accounts/{account_id}` доступний лише оператору цього ж закладу. Ідентифікатор ресурсу `GET /documents/{hash}` — SHA-256 файлу (простір 2²⁵⁶), тому перебір ідентифікаторів не дає доступу до документа, якого перевіряючий не має.
+- **Розмежування функцій (BFLA).** Мутуючі маршрути: `POST /documents` (лише роль `issuer`), `/admin/*` (лише роль `operator`; HTTP створює тільки емітентів, поле `role` у тілі дає 422, дії над обліковим записом оператора — `403 operator_account_protected`, оператори змінюються лише через CLI), `/auth/*` (власна сесія) і `POST /peers/register` (підпис ключем, який `ValidatorSet` тримає для цього `node_id`, або ключем, що реєструється, для невалідатора). Реєстрація піра не змінює `ValidatorSet` і кворум ([SRS-FUN-26](srs.md#srs-fun-26)), тому Sybil-вузол не отримує права голосу.
 - **Права в консенсусі** (RBAC на рівні протоколу): роль «валідатор» визначає лише статичний `ValidatorSet`, роль «первинний вузол» — номер view. Голос від вузла поза `ValidatorSet` або `PrePrepare` не від первинного вузла відхиляється до обробки.
 
 ### 2.4.3 Валідація вхідних даних і захист від Mass Assignment
@@ -468,8 +470,11 @@ flowchart TB
 | Mempool | `MEMPOOL_MAX_SIZE` = 10 000, квота на відправника пересилання (частка 1/n); 503 `mempool_full` | Реалізовано |
 | Пересилання первинному вузлу | до 4 запитів у роботі на канал, таймаут 2000 мс | Реалізовано |
 | Обмеження частоти | 100 запитів / 60 с на IP, 429 із `Retry-After`, сфери `http` і `websocket` ([SRS-NFR-SEC-05](srs.md#srs-nfr-sec-05)) | Не реалізовано (Слайс 31a, розбіжність M6) |
+| Ліміт тіла `/auth/*`, `/admin/*` | 4 КіБ за префіксом шляху; 413 із `Cache-Control: no-store` | Реалізовано (Епік 3b) |
+| Блокування входу | ковзне вікно 300 с: 5 невдач на ім'я або 20 на транспортну IP → блокування 900 с, `429 login_rate_limited`; LRU 10 000 ключів, витісняється найстаріший незаблокований | Реалізовано (Епік 3b) |
+| Обчислення Argon2id | пул на `LOGIN_MAX_CONCURRENT_HASHES` = 2 потоки, очікування слота ≤ 2 с, інакше `503 login_busy`; пам'ять ≤ 2 × 64 МіБ | Реалізовано (Епік 3b) |
 
-Brute-Force-атака на облікові дані неможлива через їх відсутність; перебір хешів не має сенсу (п. 2.4.2). Залишкова поверхня DoS до впровадження обмеження частоти — `GET /chain` і `GET /documents/{hash}`; її обмежують розмір сторінки (`MAX_PAGE_SIZE` = 100) і прив'язка портів до `127.0.0.1` у демонстрації.
+**Brute-Force на облікові дані** обмежують блокування входу за іменем і за IP (заголовки проксі ігноруються, `--no-proxy-headers`), однакова відповідь і однаковий час для будь-якої невдачі та дорогий хеш Argon2id. Прийнятий компроміс: зловмисник, що знає ім'я працівника, може заблокувати його вхід на 15 хв (CLI оператора і верифікація при цьому працюють). Перебір хешів документів не має сенсу (п. 2.4.2). Залишкова поверхня DoS до впровадження обмеження частоти — `GET /chain` і `GET /documents/{hash}`; її обмежують розмір сторінки (`MAX_PAGE_SIZE` = 100) і прив'язка портів до `127.0.0.1` у демонстрації.
 
 ### 2.4.5 Цілісність реєстру (захист від підробки та backdating)
 
@@ -482,12 +487,14 @@ Brute-Force-атака на облікові дані неможлива чер�
 - Приватні ключі `IssuerKeyPair` і `NodeKeyPair` — PEM-файли з правами 0600; `KeyStore` відмовляється читати ключ з ширшими правами. У контейнері ключі монтуються лише для читання і копіюються entrypoint у `tmpfs` з правами 0600 від користувача без привілеїв (UID 10001) ([SRS-NFR-SEC-07](srs.md#srs-nfr-sec-07)).
 - Ключі, реєстри `config/validators.json`, `config/issuers.json`, `.env`, `*.pem`, `*.key` і каталог `data/` виключено з git (`.gitignore`); у журнали ключі, підписи та вміст документів не записуються ([SRS-NFR-OBS-01](srs.md#srs-nfr-obs-01)).
 - Контейнер: `cap_drop: [ALL]` з мінімальним набором повернених можливостей для entrypoint, `no-new-privileges`, процес вузла працює без root.
+- **Сховище облікових записів (Епік 3b):** каталог `0700`, файли `0600`, власник — ефективний uid вузла, символічні посилання відхиляються (на POSIX); інакше вузол не зупиняється, а переходить у деградований режим автентифікації (вхід, видача, `/admin/*` — 503), а CLI завершується з кодом 2. Запис — атомарний (тимчасовий файл, `fsync`, `os.replace`) під блокуванням `auth.lock`; `node.lock` не дає двом вузлам ділити один каталог. На Windows права не перевіряються (WARNING, інструкція `icacls` у README). Паролі, хеші й токени не потрапляють у журнали, відповіді (крім одноразової відповіді входу) і журнал аудиту ([SRS-NFR-SEC-12](srs.md#srs-nfr-sec-12), [SRS-NFR-SEC-13](srs.md#srs-nfr-sec-13)).
 
 ### 2.4.7 Транспорт, CORS і журналювання
 
 - **TLS 1.3** для HTTPS і `wss` завершується в процесі вузла ([SRS-NFR-SEC-02](srs.md#srs-nfr-sec-02)); стан: не реалізовано (Слайси 32a/32b). До того моменту канали в демонстрації працюють у мережі docker compose і на `127.0.0.1`.
-- **CORS**: список origin із конфігурації, без `*`, методи `GET` і `POST`, без передавання облікових даних. CORS не захищає WebSocket, тому для `/ws/blocks` браузерних клієнтів запланований `OriginGuard` (Епік 4).
+- **CORS**: список origin із конфігурації, без `*`, методи `GET` і `POST`, дозволені заголовки лише `Authorization` і `Content-Type` (Епік 3b звузив `["*"]`), без cookie та передавання облікових даних браузером (токен — лише в заголовку, тому CSRF на основі cookie не застосовний). Відповіді `/auth/*` і `/admin/*` мають `Cache-Control: no-store`. CORS не захищає WebSocket, тому для `/ws/blocks` браузерних клієнтів запланований `OriginGuard` (Епік 4).
 - **Журналювання безпеки (Audit Logging):** відхилення реєстрації піра, невдалі рукостискання, Byzantine-події, відхилені блоки з причиною (`reason`) записуються в журнал вузла без IP, ключів і вмісту записів; Byzantine-події доступні через `GET /node/info`. Структурований формат JSON із полями `timestamp`, `level`, `node_id`, `event` ([SRS-NFR-OBS-01](srs.md#srs-nfr-obs-01)) запланований разом із контуром спостережуваності (Слайс 30).
+- **Журнал аудиту дій персоналу (Епік 3b):** окремий файл `audit.log` (JSON Lines, `fsync` на кожен запис) з хеш-ланцюжком `seq`/`prev_hash`/`entry_hash`, 13 типів подій (вхід, невдача, блокування, вихід, зміна пароля, `issue_requested`, `issue_result`, `authz_denied`, дії оператора, `audit_tail_repaired`). Журнал виявляє редагування, вставлення, перестановку й видалення рядків, крім відсічення хвоста, поки вузол зупинено (L6); регресія номера голови під час роботи переводить вузол у деградований режим аудиту до перезапуску. Перевірка — `python -m node.accounts audit-verify`, читання — `GET /admin/audit` (лише оператор). Журнал містить `source_ip` працівника — задокументований виняток [SRS-NFR-COMP-02](srs.md#srs-nfr-comp-02).
 
 ### 2.4.8 Безпека ланцюга постачання та CI
 
@@ -502,11 +509,11 @@ Brute-Force-атака на облікові дані неможлива чер�
 
 | Ризик | Контроль у системі |
 | --- | --- |
-| API1 BOLA | Не застосовується: ресурсів користувача немає, ідентифікатор — SHA-256 (п. 2.4.2) |
-| API2 Broken Authentication | Підписи ECDSA закладів і вузлів, domain tags, мітка `issued_at` на реєстрації; R-1 для `POST /documents` (п. 2.4.1) |
+| API1 BOLA | Ланцюг: ресурсів користувача немає, ідентифікатор — SHA-256 (п. 2.4.2); облікові записи — лише на вузлі свого закладу, `/admin/accounts/{id}` лише для оператора, облікові записи операторів захищені (Епік 3b) |
+| API2 Broken Authentication | Персонал: Argon2id, однакова відповідь на невдалий вхід, блокування за іменем і IP, непрозорі токени з відкликанням і абсолютним строком дії (Епік 3b, R-1 закрито); вузли: підписи ECDSA закладів і вузлів, domain tags, мітка `issued_at` на реєстрації (п. 2.4.1) |
 | API3 Broken Object Property Level Authorization | `extra="forbid"` для `POST /documents` (M8 для `POST /peers/register`); заборона `signature`, `issuer_id`; `issuer_name` не підписується й підставляється сервером |
 | API4 Unrestricted Resource Consumption | Ліміти тіл, кадрів, mempool, реєстру пірів, сторінок; rate limit — Слайс 31a |
-| API5 Broken Function Level Authorization | Права в консенсусі визначає лише `ValidatorSet`; реєстрація піра не дає права голосу |
+| API5 Broken Function Level Authorization | Ролі `issuer` (`POST /documents`) і `operator` (`/admin/*`) перевіряються до розбору тіла, `403 forbidden`; оператори створюються лише CLI (Епік 3b); права в консенсусі визначає лише `ValidatorSet`; реєстрація піра не дає права голосу |
 | API6 Unrestricted Access to Sensitive Business Flows | Глобальна заборона дублікатів хеша (409); захоплення хеша інсайдером — задокументоване обмеження |
 | API7 SSRF | `netguard` для адрес пірів (п. 2.4.3) |
 | API8 Security Misconfiguration | Перевірка конфігурації під час старту з відмовою ([SRS-NFR-REL-04](srs.md#srs-nfr-rel-04)); CORS без `*`; порти на `127.0.0.1` |
@@ -523,7 +530,8 @@ Brute-Force-атака на облікові дані неможлива чер�
 
 | Клієнт | Сервер | Операції контракту | Призначення |
 | --- | --- | --- | --- |
-| SPA (React, TypeScript) | Вузол (FastAPI) | `POST /documents`, `GET /documents/{hash}`, `GET /chain`, `GET /node/info` | Видача, верифікація, візуалізація ланцюга |
+| SPA (React, TypeScript) | Вузол (FastAPI) | `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `POST /auth/change-password`, `POST /documents`, `GET /documents/{hash}`, `GET /chain`, `GET /node/info` | Вхід працівника, видача, верифікація, візуалізація ланцюга |
+| HTTP-клієнт оператора (SPA або `curl`) | Вузол | `POST /admin/accounts`, `GET /admin/accounts`, `POST /admin/accounts/{id}/disable`, `.../enable`, `.../reset-password`, `GET /admin/audit` | Керування обліковими записами емітентів і читання журналу аудиту (Епік 3b) |
 | Вузол | Вузол | `GET /chain`, `POST /peers/register`, `GET /peers` | Синхронізація ланцюга та реєстр піров |
 | Docker healthcheck, Prometheus | Вузол | `GET /node/info` (healthcheck); `GET /metrics/consensus` (метрики консенсусу, JSON, поза цим контрактом) | Контроль стану |
 
@@ -533,12 +541,20 @@ Brute-Force-атака на облікові дані неможлива чер�
 
 | Операція | Успіх | Помилки | Вимоги |
 | --- | --- | --- | --- |
-| `POST /documents` | 202 `IssueAccepted` | 403, 409, 413, 422, 429, 500, 502, 503 | [SRS-FUN-32…34](srs.md#srs-fun-32), [SRS-NFR-SEC-03](srs.md#srs-nfr-sec-03) |
+| `POST /documents` | 202 `IssueAccepted` | 401, 403, 409, 413, 422, 429, 500, 502, 503 | [SRS-FUN-32…34](srs.md#srs-fun-32), [SRS-FUN-73](srs.md#srs-fun-73), [SRS-FUN-77](srs.md#srs-fun-77), [SRS-NFR-SEC-03](srs.md#srs-nfr-sec-03) |
 | `GET /documents/{hash}` | 200 `DocumentVerification` | 404, 422, 429, 500 | [SRS-FUN-38, 39](srs.md#srs-fun-38) |
 | `GET /chain?from&to` | 200 `ChainPage` | 422, 429, 500 | [SRS-FUN-40](srs.md#srs-fun-40), [SRS-FUN-44](srs.md#srs-fun-44) |
 | `GET /node/info` | 200 `NodeInfo` | 429, 500 | [SRS-FUN-41](srs.md#srs-fun-41), [SRS-FUN-58](srs.md#srs-fun-58) |
 | `GET /peers` | 200 `PeerList` | 429, 500 | [SRS-FUN-42](srs.md#srs-fun-42) |
 | `POST /peers/register` | 200 `PeerList` | 403, 409, 422, 429, 500, 503 | [SRS-FUN-42](srs.md#srs-fun-42) |
+| `POST /auth/login` | 200 `LoginResponse` | 401, 413, 422, 429, 503 | [SRS-FUN-73](srs.md#srs-fun-73), [SRS-NFR-SEC-11](srs.md#srs-nfr-sec-11) |
+| `POST /auth/logout` | 204 | 401, 503 | [SRS-FUN-74](srs.md#srs-fun-74) |
+| `GET /auth/me` | 200 `Me` | 401, 503 | [SRS-FUN-73](srs.md#srs-fun-73) |
+| `POST /auth/change-password` | 204 | 401, 403, 413, 422, 429, 503 | [SRS-FUN-75](srs.md#srs-fun-75) |
+| `POST /admin/accounts` | 201 `Account` | 401, 403, 409, 413, 422, 503 | [SRS-FUN-76](srs.md#srs-fun-76) |
+| `GET /admin/accounts` | 200 `AccountList` | 401, 403, 422, 503 | [SRS-FUN-76](srs.md#srs-fun-76) |
+| `POST /admin/accounts/{account_id}/disable`, `.../enable`, `.../reset-password` | 200 `Account` | 401, 403, 404, 413, 422, 503 | [SRS-FUN-76](srs.md#srs-fun-76) |
+| `GET /admin/audit` | 200 `AuditPage` | 401, 403, 422, 503 | [SRS-FUN-78](srs.md#srs-fun-78) |
 
 Основний сценарій (видача й верифікація) наведено на діаграмі послідовності.
 
@@ -553,9 +569,13 @@ sequenceDiagram
     participant C as Консенсус PoW/PBFT
     participant V as Верифікатор (SPA)
 
+    SPA->>N: POST /auth/login {username, password}
+    N-->>SPA: 200 {token, expires_at, account}
     SPA->>SPA: hash := SHA-256(файл)
-    SPA->>N: POST /documents {hash, metadata}
-    N->>N: перевірка схеми, розміру metadata, готовності вузла й primary
+    SPA->>N: POST /documents {hash, metadata}, Authorization: Bearer token
+    N->>N: сесія й роль issuer (401/403), схема й розмір metadata (422)
+    N->>N: журнал аудиту: issue_requested (неможливо — 503 audit_unavailable)
+    N->>N: готовність вузла й primary
     alt hash уже в ланцюгу, mempool або в дорозі до primary
         N-->>SPA: 409 duplicate_hash
     else запис прийнято
@@ -563,6 +583,7 @@ sequenceDiagram
         N->>M: додати record (не-primary PBFT пересилає primary через forward_record)
         N-->>SPA: 202 {document_hash, issuer_id, issued_at, status: accepted}
     end
+    N->>N: журнал аудиту: issue_result (статус відповіді)
     M->>C: take_batch (до 500 записів)
     C->>N: блок фіналізовано
     N-->>SPA: подія про блок (/ws/blocks)
@@ -573,14 +594,15 @@ sequenceDiagram
 
 ### 2.5.3 Автентифікація та безпека
 
-Модель автентифікації контракту відрізняється від типової для REST із JWT, і це рішення прийнято свідомо в ЛР №5 ([SRS п. 6.2](srs.md#62-припущення-та-рішення-щодо-обсягу)):
+Модель автентифікації контракту відрізняється від типової для REST із JWT. У ЛР №5 облікових записів не було зовсім; рішенням автора від 2026-12-08 (Епік 3b, закриває R-1) їх введено лише для персоналу закладу ([SRS п. 3.7, 6.2](srs.md#62-припущення-та-рішення-щодо-обсягу)):
 
-- **Облікових записів, OAuth2/OIDC і JWT немає.** Токен користувача нічого б не доводив: верифікатор не зобов'язаний довіряти вузлу, оскільки перевіряє Merkle proof і підпис запису локально. У `openapi.yaml` тому задано `security: []` для кожної операції, а `components.securitySchemes` не оголошено (оголошення схеми, яку жодна операція не використовує, вводило б в оману).
+- **Bearer-сесії персоналу, без OAuth2/OIDC і JWT.** `components.securitySchemes.bearerAuth` (`type: http`, `scheme: bearer`) застосовано до `POST /documents` (роль `issuer`), `/admin/*` (роль `operator`) і `/auth/logout`, `/auth/me`, `/auth/change-password`; `POST /auth/login` і всі читання мають `security: []`. Токен непрозорий (43 символи), сервер зберігає лише його SHA-256, строк дії абсолютний. Заголовок `Authorization` перевіряється ДО розбору тіла: відсутній або хибний токен дає 401 навіть для невалідного тіла. Відповіді `/auth/*` і `/admin/*` мають `Cache-Control: no-store`.
+- **Верифікація без облікових записів.** Токен користувача нічого б не доводив верифікатору: той не зобов'язаний довіряти вузлу, оскільки перевіряє Merkle proof і підпис запису локально. Тому `GET /documents/{hash}`, `GET /chain`, `GET /node/info`, `GET /peers` і `POST /peers/register` залишаються з `security: []`.
 - **Автентичність емітента** забезпечує ECDSA P-256 підпис `DocumentRecord`: вузол підписує запис ключем `IssuerKeyPair` власного закладу (приватний ключ не залишає том вузла й не потрапляє в SPA), а перевірка виконується за `IssuerRegistry` ([SRS-FUN-08, 09](srs.md#srs-fun-08)). Тіло запиту `POST /documents` із полем `signature` відхиляється (422): клієнт не може подати вже підписаний запис.
 - **Ідентичність вузла** підтверджується підписом `NodeKeyPair` над доменним payload на каналах WebSocket ([SRS-FUN-25](srs.md#srs-fun-25)); REST-реєстрація піра теж підписана (`issued_at`, `signature`, домен `node/peer-register/v1`): ідентичність валідатора підписується ключем, який `ValidatorSet` тримає для нього, інша ідентичність — ключем, що реєструється; реєстр піров не впливає на кворум.
 - **Транспорт:** TLS 1.3 завершується в процесі вузла (HTTPS, `wss`), mTLS не вимагається ([SRS-NFR-SEC-08](srs.md#srs-nfr-sec-08)).
 - **Обмеження частоти:** 100 запитів за 60 с на IP за замовчуванням; перевищення — 429 із заголовком `Retry-After` ([SRS-NFR-SEC-05](srs.md#srs-nfr-sec-05)); SPA повторює запит з урахуванням `Retry-After` ([SRS-FUN-55](srs.md#srs-fun-55)). Вимога специфікована, у вузлі ще не реалізована (п. 2.8.2, M6).
-- **Код 401 не використовується:** автентифікації користувача немає. Підпис емітента перевіряється на боці вузла, тому емітент, невідомий primary, отримує 403 `unregistered_issuer`, а не 401.
+- **Коди 401 і 403 розмежовано:** 401 `unauthenticated` (із `WWW-Authenticate: Bearer`) — немає чинної сесії; 401 `invalid_credentials` — невдалий вхід; 403 `forbidden` / `password_change_required` — сесія є, але дія не дозволена. Підпис емітента, як і раніше, перевіряється на боці вузла: емітент, невідомий primary, отримує 403 `unregistered_issuer`.
 
 ### 2.5.4 Каталог помилок
 
@@ -588,25 +610,36 @@ sequenceDiagram
 
 | HTTP | `code` | Умова | Операції |
 | --- | --- | --- | --- |
+| 401 | `unauthenticated` | Немає, хибний, прострочений або відкликаний токен, вимкнений обліковий запис; заголовок `WWW-Authenticate: Bearer` | `POST /documents`, `/auth/*` (крім входу), `/admin/*` |
+| 401 | `invalid_credentials` | Невдалий вхід (однакова відповідь для будь-якої причини) | `POST /auth/login` |
+| 403 | `forbidden` | Роль сесії не дозволяє дію | `POST /documents`, `/admin/*` |
+| 403 | `password_change_required` | Сесія повинна спершу змінити пароль | `POST /documents`, `/admin/*` |
+| 403 | `invalid_current_password` | Хибний поточний пароль | `POST /auth/change-password` |
+| 403 | `operator_account_protected` | Цільовий обліковий запис — оператор (змінюється лише CLI) | `/admin/accounts/{id}/*` |
 | 403 | `unregistered_issuer` | Primary не знає емітента пересланого запису | `POST /documents` |
 | 403 | `registration_unauthenticated` | Реєстрацію не підписано, вона прострочена або підпис не збігається | `POST /peers/register` |
-| 404 | `not_found` | Хеш відсутній у фіналізованих блоках (невідомий або ще в mempool) | `GET /documents/{hash}` |
+| 404 | `not_found` | Хеш відсутній у фіналізованих блоках (невідомий або ще в mempool); невідомий обліковий запис | `GET /documents/{hash}`, `/admin/accounts/{id}/*` |
 | 405 | `method_not_allowed` | Недопустимий метод | усі |
 | 409 | `duplicate_hash` | Хеш уже у фіналізованому блоці, у mempool або в дорозі до primary | `POST /documents` |
+| 409 | `username_taken` | Ім'я користувача вже зайняте | `POST /admin/accounts` |
 | 409 | `peer_key_mismatch` | `node_id` уже зареєстровано з іншим ключем | `POST /peers/register` |
 | 409 | `stale_registration` | Для піра вже є новіша реєстрація | `POST /peers/register` |
-| 413 | `payload_too_large` | Тіло перевищує ліміт шляху (`POST /documents` — 4 × `METADATA_MAX_BYTES` + 1024 байт, `POST /peers/register` — 8 КіБ, решта — 16 КіБ) | `POST /documents`, `POST /peers/register` |
+| 413 | `payload_too_large` | Тіло перевищує ліміт шляху (`POST /documents` — 4 × `METADATA_MAX_BYTES` + 1024 байт, `POST /peers/register` — 8 КіБ, префікси `/auth/` і `/admin/` — 4 КіБ, решта — 16 КіБ) | `POST /documents`, `POST /peers/register`, `/auth/*`, `/admin/*` |
 | 422 | `validation_error` | Хеш поза шаблоном `^[0-9a-f]{64}$`, зайві поля (у т. ч. `signature`), повторений ключ JSON, надто глибока вкладеність, неприйнятний ключ | усі з параметрами |
 | 422 | `invalid_metadata`, `metadata_too_large` | `metadata` не кодується канонічно або перевищує `METADATA_MAX_BYTES` | `POST /documents` |
 | 422 | `invalid_record` | Primary відхилив пересланий запис | `POST /documents` |
 | 422 | `invalid_range` | `to` менше за `from` | `GET /chain` |
 | 422 | `invalid_peer_address` | Адреса не маршрутизується (loopback, link-local, multicast, власна адреса вузла) | `POST /peers/register` |
 | 429 | `rate_limited` | Перевищено ліміт запитів; заголовок `Retry-After` (специфіковано, не реалізовано) | усі |
+| 429 | `login_rate_limited` | Ім'я або IP заблоковано після невдалих входів; `Retry-After` | `POST /auth/login`, `POST /auth/change-password` |
 | 500 | `internal_error` | Необроблена помилка; текст винятку не розкривається | усі |
 | 500 | `chain_integrity_error` | Хеш трапляється більше ніж в одному блоці або не рівно один раз у своєму блоці; `details` містить індекси блоків | `GET /documents/{hash}` |
 | 502 | `not_validator`, `auth_failed` | Primary відхилив канал пересилання | `POST /documents` |
 | 502 | `forward_protocol_error` | Primary відповів поза закритим набором відповідей | `POST /documents` |
 | 503 | `peer_registry_full` | Реєстр піров заповнений | `POST /peers/register` |
+| 503 | `login_busy` | Немає вільного слота Argon2id протягом 2 с; `Retry-After: 1` | вхід, зміна та скидання пароля, створення облікового запису |
+| 503 | `auth_store_unavailable` | Сховище облікових записів недоступне (блокування понад 2 с — `Retry-After: 2`; деградований режим — `Retry-After: 5`) | `POST /documents`, `/auth/*`, `/admin/*` |
+| 503 | `audit_unavailable` | Обов'язковий запис журналу аудиту неможливий (для видачі — до підписання); `Retry-After: 5` | `POST /documents`, `/auth/*`, `/admin/*` |
 | 503 | `not_ready`, `chain_invalid`, `no_primary`, `not_primary`, `mempool_full`, `forward_timeout`, `forward_unavailable` | Вузол стартує або зупиняється; локальний ланцюг недійсний; primary не визначено (view-change); вузол не primary; mempool заповнений; primary не відповів або недоступний. Усі з заголовком `Retry-After` | `POST /documents` |
 
 Додатково застосовується код `http_error` (інші помилки HTTP рівня фреймворку).
@@ -626,7 +659,7 @@ sequenceDiagram
 
 | ID | Метод | URI | Вхідні параметри / Payload | Відповідь | Ліміти та захист | Призначення / компонент-обробник |
 | --- | --- | --- | --- | --- | --- | --- |
-| API-REQ-01 | POST | `/documents` | Body JSON `IssueRequest`: `hash` (string, `^[0-9a-f]{64}$`), `metadata` (object, канонічно ≤ 1024 байти, без `float`); `additionalProperties: false` | 202 `IssueAccepted` | Тіло ≤ 5120 байт (413); строгий JSON (422); дублікат — 409; 503 із `Retry-After` | Видача документа; маршрут `documents.py` → `Mempool` або `ForwardChannel` (IssuanceService) |
+| API-REQ-01 | POST | `/documents` | Header `Authorization: Bearer` (роль `issuer`); body JSON `IssueRequest`: `hash` (string, `^[0-9a-f]{64}$`), `metadata` (object, канонічно ≤ 1024 байти, без `float`); `additionalProperties: false` | 202 `IssueAccepted` | 401/403 до розбору тіла; тіло ≤ 5120 байт (413); строгий JSON (422); аудит `issue_requested` до підписання (503 `audit_unavailable`); дублікат — 409; 503 із `Retry-After` | Видача документа; `require_role(ISSUER)` → маршрут `documents.py` → `Mempool` або `ForwardChannel` (IssuanceService); `AccountService` (аудит) |
 | API-REQ-02 | GET | `/documents/{hash}` | Path `hash` (string, `^[0-9a-f]{64}$`) | 200 `DocumentVerification` | 404 `not_found`; 422 | Верифікація: запис, `merkle_proof` (≤ 9 кроків), `chain_valid`; ChainQueryService |
 | API-REQ-03 | GET | `/chain` | Query `from` (int64 ≥ 0, за замовчуванням 0), `to` (int64 ≥ 0, необов'язковий) | 200 `ChainPage` | Сторінка ≤ `MAX_PAGE_SIZE` = 100 блоків, `truncated`; 422 `invalid_range` | Візуалізація ланцюга й синхронізація; ChainQueryService, `ChainSync` піра |
 | API-REQ-04 | GET | `/node/info` | — | 200 `NodeInfo` (15 полів) | — | Стан вузла, healthcheck Docker (`serving`); ChainQueryService, `ValidityCache` |
@@ -637,12 +670,23 @@ sequenceDiagram
 | API-REQ-09 | WS | `/ws/blocks`, типи `pbft_pre_prepare`, `pbft_prepare`, `pbft_commit`, `pbft_view_change`, `pbft_new_view`, `forward_record`, `forward_record_reply` | Підписані повідомлення консенсусу; запис `DocumentRecord` | Відповідь лише на `forward_record` (за `request_id`) | Кадр ≤ 8 МіБ для валідатора, ≤ 64 КіБ для інших; до 4 `forward_record` у роботі на канал | Консенсус PBFT і пересилання записів первинному вузлу; `PbftEngine`, `ForwardChannel` |
 | API-REQ-10 | WS | `/ws/blocks`, тип блоку | Фіналізований блок (схема `Block`) | — | Повна валідація перед записом | Розсилка блоків; `ValidationGateway` → `ChainState`. Підписка SPA (лише читання, `OriginGuard`) — Епік 4 |
 
-**Відповідність контракту.** Типи полів, шаблони й коди відповідей API-REQ-01…06 збігаються з `openapi.yaml` (перевірка скриптом, [п. 2.8.6](#286-аудит-артефактів-лр-7-та-контроль-якості-документації)). Окремого маршруту `/ws/pbft` із цільової діаграми рівня 2 у реалізації немає: повідомлення PBFT мультиплексуються на автентифікованому з'єднанні `/ws/blocks` ([п. 2.3.1](#231-реалізація-як-побудовано-епіки-13-станом-на-2026-11-20)).
+| API-REQ-11 | POST | `/auth/login` | Body `{username, password}` (строгий JSON) | 200 `LoginResponse` (токен 43 символи) | Тіло ≤ 4 КіБ; блокування за іменем/IP (429); слот Argon2id (503 `login_busy`); `no-store` | Вхід працівника; `AccountService.login`, `HashPool`, `LoginLimiter` (Епік 3b) |
+| API-REQ-12 | POST | `/auth/logout` | Header `Authorization: Bearer` | 204 | 401 | Відкликання сесії; `SessionIndex` |
+| API-REQ-13 | GET | `/auth/me` | Header `Authorization: Bearer` | 200 `Me` | 401; дозволено і при обов'язковій зміні пароля | Поточний обліковий запис; `AccountService` |
+| API-REQ-14 | POST | `/auth/change-password` | Header `Authorization`; body `{current_password, new_password}` | 204 | 403 `invalid_current_password`; 422; 429; тіло ≤ 4 КіБ | Зміна власного пароля, відкликання всіх сесій; `AccountService.change_password` |
+| API-REQ-15 | POST | `/admin/accounts` | Header `Authorization` (роль `operator`); body `{username, password}` (поле `role` — 422) | 201 `Account` | 409 `username_taken`; тіло ≤ 4 КіБ | Створення облікового запису емітента; `AccountService.admin_create` |
+| API-REQ-16 | GET | `/admin/accounts` | Query `limit` (1…`MAX_PAGE_SIZE`, пропущений — `min(100, MAX_PAGE_SIZE)`), `offset` (≥ 0) | 200 `AccountList` | Значення понад максимум — 422 | Перелік облікових записів у порядку створення, без хешів |
+| API-REQ-17 | POST | `/admin/accounts/{account_id}/disable`, `.../enable` | Path `account_id` (UUID, будь-який регістр) | 200 `Account` | Ідемпотентно; оператор — 403 `operator_account_protected`; 404 | Вимкнення (відкликає сесії) і ввімкнення емітента |
+| API-REQ-18 | POST | `/admin/accounts/{account_id}/reset-password` | Path `account_id`; body `{new_password}` | 200 `Account` | Тіло ≤ 4 КіБ; 403; 404; 503 `login_busy` | Скидання пароля емітента (`must_change_password = true`, відкликання сесій) |
+| API-REQ-19 | GET | `/admin/audit` | Query `limit` (пропущений — `min(50, MAX_PAGE_SIZE)`), `offset`, `event` (13 назв), `account_id` (UUID) | 200 `AuditPage` | Потокове читання, вікно ≤ `offset + limit`; 503 `audit_unavailable` | Читання журналу аудиту від найновішого запису; `AuditLog.read_page` |
+
+**Відповідність контракту.** Типи полів, шаблони й коди відповідей API-REQ-01…06 і API-REQ-11…19 збігаються з `openapi.yaml` (перевірка скриптом, [п. 2.8.6](#286-аудит-артефактів-лр-7-та-контроль-якості-документації)). Окремого маршруту `/ws/pbft` із цільової діаграми рівня 2 у реалізації немає: повідомлення PBFT мультиплексуються на автентифікованому з'єднанні `/ws/blocks` ([п. 2.3.1](#231-реалізація-як-побудовано-епіки-13-станом-на-2026-11-20)).
 
 **Мережеві політики, спільні для всіх маршрутів.**
 
-- **CORS:** `allow_origins` = `CORS_ORIGINS` (за замовчуванням `http://localhost:5173`, без `*`), методи `GET` і `POST`, облікові дані не передаються.
-- **Конфіденційні дані в URL:** у шляхах і query-параметрах передаються лише публічні значення (хеш документа, номери блоків, параметри пагінації). Підписи й ключі передаються лише в тілі `POST`; токенів сесій у системі немає.
+- **CORS:** `allow_origins` = `CORS_ORIGINS` (за замовчуванням `http://localhost:5173`, без `*`), методи `GET` і `POST`, дозволені заголовки `Authorization` і `Content-Type`, cookie й облікові дані браузера не передаються.
+- **Конфіденційні дані в URL:** у шляхах і query-параметрах передаються лише публічні значення (хеш документа, номери блоків, параметри пагінації, `account_id`). Підписи й ключі передаються лише в тілі `POST`, паролі — лише в тілі `/auth/*` і `/admin/*`, токен сесії — лише в заголовку `Authorization`; журнали вузла не містять ні тіл цих маршрутів, ні заголовка `Authorization`.
+- **Заголовки проксі ігноруються:** вузол запускається з `--no-proxy-headers` і `--workers 1`, тому `X-Forwarded-For` не впливає на IP для блокування входу та поле `source_ip` журналу аудиту.
 - **Обмеження частоти:** 100 запитів / 60 с на IP, 429 із `Retry-After` ([SRS-NFR-SEC-05](srs.md#srs-nfr-sec-05)) — специфіковано, не реалізовано (M6).
 - **Транспорт:** HTTPS і `wss` із TLS 1.3 у цільовій архітектурі (Слайси 32a/32b); у демонстрації порти опубліковано лише на `127.0.0.1`.
 
@@ -650,17 +694,18 @@ sequenceDiagram
 
 **DF-1. Видача документа на непервинному вузлі (PBFT, n = 4).**
 
-1. SPA обчислює SHA-256 файлу в браузері (Web Crypto `SubtleCrypto.digest`); файл не залишає браузер.
-2. SPA надсилає `POST /documents` із `Content-Type: application/json` і тілом `{hash, metadata}` на вузол свого закладу (HTTPS, TLS 1.3 у цільовій архітектурі).
+1. Працівник входить на вузол свого закладу (`POST /auth/login`); SPA зберігає токен у пам'яті та в `sessionStorage` (ніколи в `localStorage`, cookie чи URL; Епік 4 FR-8). SPA обчислює SHA-256 файлу в браузері (Web Crypto `SubtleCrypto.digest`); файл не залишає браузер.
+2. SPA надсилає `POST /documents` із `Content-Type: application/json`, заголовком `Authorization: Bearer <token>` і тілом `{hash, metadata}` на вузол свого закладу (HTTPS, TLS 1.3 у цільовій архітектурі).
 3. `CORSMiddleware` перевіряє `Origin`; `BodyLimitMiddleware` відкидає тіло понад 5120 байт (413) ще до розбору JSON.
-4. Маршрут розбирає тіло строгим парсером (повторені ключі, вкладеність, зайві поля → 422), перевіряє `serving` (503 `not_ready`), розмір `metadata` (422) і `chain_valid` (503 `chain_invalid`).
-5. Вузол визначає первинний вузол поточного view; якщо його немає — 503 `no_primary` із `Retry-After`.
-6. Під `submission_lock` (без `await` усередині) вузол перевіряє хеш в індексі ланцюга, mempool і записах у дорозі (409 `duplicate_hash`), формує `DocumentRecord` з власним `issuer_id` і `issued_at` та підписує його ключем `IssuerKeyPair`; хеш позначається як «у дорозі».
-7. Після зняття блокування вузол надсилає `forward_record` первинному вузлу автентифікованим каналом `/ws/blocks` і чекає відповіді не довше 2000 мс (`FORWARD_ACK_TIMEOUT_MS`).
-8. Первинний вузол перевіряє запис (`RecordIntake`: емітент у реєстрі, підпис, дублікат, квота відправника) і додає його в mempool; відповідь `accepted` повертається за `request_id`.
-9. Вузол закладу відповідає 202 `{status: "accepted", document_hash, issuer_id, issued_at}` і стежить за фіналізацією запису (три таймаути раунду без блоку → голос за view-change).
-10. Первинний вузол формує блок до 500 записів, проводить раунд `PrePrepare` → `Prepare` → `Commit`; кожен вузол після кворуму (3 з 4) перевіряє блок у `ValidationGateway`, записує його через `ChainState` (тимчасовий файл, `fsync`, `os.replace`) і оновлює індекс `by_document_hash`.
-11. SPA отримує подію блоку через `/ws/blocks` (Епік 4) або опитує `GET /documents/{hash}`, доки не отримає 200.
+4. Залежність `require_role(ISSUER)` перевіряє токен за індексом сесій у пам'яті та стан облікового запису (одне `os.stat` файлу `accounts.json`, без Argon2id): немає сесії — 401, оператор або обов'язкова зміна пароля — 403 (подія `authz_denied`).
+5. Маршрут розбирає тіло строгим парсером (повторені ключі, вкладеність, зайві поля → 422) і перевіряє розмір `metadata` (422) — ДО перевірки готовності вузла; потім записує в журнал аудиту `issue_requested` з `fsync` (неможливо — 503 `audit_unavailable`, нічого не підписано), перевіряє `serving` (503 `not_ready`) і `chain_valid` (503 `chain_invalid`).
+6. Вузол визначає первинний вузол поточного view; якщо його немає — 503 `no_primary` із `Retry-After`.
+7. Під `submission_lock` (без `await` усередині) вузол перевіряє хеш в індексі ланцюга, mempool і записах у дорозі (409 `duplicate_hash`), формує `DocumentRecord` з власним `issuer_id` і `issued_at` та підписує його ключем `IssuerKeyPair`; хеш позначається як «у дорозі».
+8. Після зняття блокування вузол надсилає `forward_record` первинному вузлу автентифікованим каналом `/ws/blocks` і чекає відповіді не довше 2000 мс (`FORWARD_ACK_TIMEOUT_MS`).
+9. Первинний вузол перевіряє запис (`RecordIntake`: емітент у реєстрі, підпис, дублікат, квота відправника) і додає його в mempool; відповідь `accepted` повертається за `request_id`.
+10. Вузол закладу відповідає 202 `{status: "accepted", document_hash, issuer_id, issued_at}`, записує в журнал аудиту `issue_result` зі статусом відповіді (поза `submission_lock`, без впливу на відповідь) і стежить за фіналізацією запису (три таймаути раунду без блоку → голос за view-change).
+11. Первинний вузол формує блок до 500 записів, проводить раунд `PrePrepare` → `Prepare` → `Commit`; кожен вузол після кворуму (3 з 4) перевіряє блок у `ValidationGateway`, записує його через `ChainState` (тимчасовий файл, `fsync`, `os.replace`) і оновлює індекс `by_document_hash`.
+12. SPA отримує подію блоку через `/ws/blocks` (Епік 4) або опитує `GET /documents/{hash}`, доки не отримає 200.
 
 **DF-2. Верифікація документа.**
 
@@ -681,7 +726,7 @@ sequenceDiagram
 
 ### 2.6.1 Діаграма прецедентів
 
-Діаграму прецедентів побудовано в CASE-інструменті Modelio Open Source 5.4 за нотацією UML 2.5. Модель (архів проєкту Modelio, відкривається через File → Import project): [uml/use-case-model.modelio.zip](uml/use-case-model.modelio.zip); експорт: `uml/use-case-diagram.png`.
+Діаграму прецедентів побудовано в CASE-інструменті Modelio Open Source 5.4 за нотацією UML 2.5 (оновлено 2026-12-09 для Епіку 3b: прецеденти UC-15…UC-17 і перекомпонування — групи Відвідувача, Емітента й Оператора йдуть згори донизу, вхід розташовано між групами Емітента й Оператора). Модель (архів проєкту Modelio, відкривається через File → Import project): [uml/use-case-model.modelio.zip](uml/use-case-model.modelio.zip); експорт: `uml/use-case-diagram.png`.
 
 ![Діаграма прецедентів системи](uml/use-case-diagram.png)
 
@@ -690,13 +735,13 @@ sequenceDiagram
 | Актор | Тип | Роль |
 | --- | --- | --- |
 | Відвідувач SPA | Первинний | Будь-яка особа з браузером без облікового запису (роботодавець, приймальна комісія, сам власник диплома). Перевіряє автентичність документа й переглядає ланцюг; роль «верифікатор» — це Відвідувач, що виконує UC-02 |
-| Емітент | Первинний, нащадок «Відвідувач SPA» | Працівник закладу освіти: успадковує перевірку й перегляд ланцюга та додатково реєструє хеш документа на вузлі свого закладу |
-| Оператор вузла | Первинний | Розгортає вузол закладу та стежить за його станом |
+| Емітент | Первинний, нащадок «Відвідувач SPA» | Працівник закладу освіти з обліковим записом ролі `issuer` на вузлі свого закладу: успадковує перевірку й перегляд ланцюга, входить у систему та реєструє хеш документа на вузлі свого закладу |
+| Оператор вузла | Первинний | Працівник закладу з обліковим записом ролі `operator` (перший створюється CLI офлайн): розгортає вузол закладу, стежить за його станом, керує обліковими записами емітентів і переглядає журнал аудиту (Епік 3b) |
 | Вузли-валідатори інших закладів | Вторинний | Беруть участь у консенсусі PBFT/PoW, приймають пересланий запис, віддають ланцюг для синхронізації |
 
 | ID | Прецедент | Актори | Зв'язки |
 | --- | --- | --- | --- |
-| UC-01 | Видати документ | Емітент; вузли-валідатори | `<<include>>` UC-07, UC-08, UC-09; `<<extend>>` UC-10, UC-11 |
+| UC-01 | Видати документ | Емітент; вузли-валідатори | `<<include>>` UC-15, UC-07, UC-08, UC-09; `<<extend>>` UC-10, UC-11 |
 | UC-02 | Перевірити автентичність документа | Відвідувач SPA (успадковує й Емітент) | `<<include>>` UC-07, UC-12; `<<extend>>` UC-13 |
 | UC-03 | Переглянути ланцюг блоків | Відвідувач SPA (успадковує й Емітент) | — |
 | UC-04 | Відстежити фіналізацію видачі | Емітент | `<<extend>>` UC-01 (після відповіді 202) |
@@ -710,6 +755,9 @@ sequenceDiagram
 | UC-12 | Перевірити Merkle proof у браузері | — (внутрішній) | — |
 | UC-13 | Попередити про недійсний ланцюг вузла | — (внутрішній) | Умова розширення: `chain_valid = false` |
 | UC-14 | Синхронізувати ланцюг із пірами | Вузли-валідатори | — |
+| UC-15 | Увійти в систему | — (внутрішній; виконують Емітент і Оператор вузла) | Спільний для UC-01, UC-16, UC-17: ім'я та пароль → Bearer-сесія на вузлі свого закладу (Епік 3b) |
+| UC-16 | Керувати обліковими записами емітентів | Оператор вузла | `<<include>>` UC-15; створення, вимкнення, ввімкнення, скидання пароля (`/admin/accounts`) |
+| UC-17 | Переглянути журнал аудиту | Оператор вузла | `<<include>>` UC-15; `GET /admin/audit` |
 
 Для детальної специфікації обрано UC-01 і UC-02: вони покривають обидва бізнес-сценарії системи ([SRS п. 1.1](srs.md#11-призначення-та-межі-scope)) і містять транзакційні точки (підпис, пересилання, фіналізація, запис на диск), де можлива втрата або дублювання запису.
 
@@ -726,7 +774,7 @@ sequenceDiagram
 **Preconditions (продуктові).**
 
 1. Емітент відкрив сторінку видачі SPA, у списку вузлів обрано вузол власного закладу (node2) ([SRS-FUN-54](srs.md#srs-fun-54)).
-2. Клієнт має доступ до вузла закладу з його внутрішньої мережі (у демонстрації — `127.0.0.1:8002`); облікового запису не потрібно ([п. 2.4.1](#241-автентифікація-та-керування-ідентичністю)).
+2. Емітент увійшов на вузол свого закладу (UC-15): SPA має чинний Bearer-токен АКТИВНОГО облікового запису ролі `issuer` node2 без обов'язкової зміни пароля ([SRS-FUN-73](srs.md#srs-fun-73), [п. 2.4.1](#241-автентифікація-та-керування-ідентичністю)); у демонстрації вузол доступний на `127.0.0.1:8002`.
 3. Емітент має файл документа; його хеш ще не зареєстровано в мережі.
 
 **Preconditions (інфраструктурні).**
@@ -741,13 +789,13 @@ sequenceDiagram
 | Крок | Дія актора | Реакція та відповідь системи |
 | --- | --- | --- |
 | 1 | Емітент обирає файл документа | SPA обчислює SHA-256 файлу в браузері (`SubtleCrypto.digest`); файл не надсилається ([SRS-FUN-49](srs.md#srs-fun-49)) |
-| 2 | Емітент вводить метадані (назва документа, псевдонімізований ідентифікатор отримувача) і підтверджує видачу | SPA надсилає `POST /documents` на node2 з тілом `{hash, metadata}` |
-| 3 | — | `BodyLimitMiddleware` пропускає тіло ≤ 5120 байт; строгий парсер JSON і DTO з `extra="forbid"` перевіряють схему й шаблон хеша; `metadata` ≤ 1024 байти канонічно; `serving` і `chain_valid` істинні |
+| 2 | Емітент вводить метадані (назва документа, псевдонімізований ідентифікатор отримувача) і підтверджує видачу | SPA надсилає `POST /documents` на node2 з заголовком `Authorization: Bearer <token>` і тілом `{hash, metadata}` |
+| 3 | — | `BodyLimitMiddleware` пропускає тіло ≤ 5120 байт; `require_role(ISSUER)` знаходить сесію в пам'яті, обліковий запис активний, роль `issuer`; строгий парсер JSON і DTO з `extra="forbid"` перевіряють схему й шаблон хеша; `metadata` ≤ 1024 байти канонічно; у журнал аудиту записано `issue_requested` (з `fsync`); `serving` і `chain_valid` істинні |
 | 4 | — | Вузол визначає первинний вузол view (node1) і переходить у режим пересилання |
 | 5 | — | Під `submission_lock`: пошук хеша в індексі `by_document_hash`, mempool і множині «у дорозі» — збігу немає; формування `DocumentRecord {document_hash, issuer_id = issuer2, issued_at = now, metadata}`; підпис ECDSA P-256 ключем `IssuerKeyPair`; хеш додається до множини «у дорозі»; блокування знімається |
 | 6 | — | Вузол надсилає `forward_record` на node1 автентифікованим каналом і чекає відповіді ≤ 2000 мс |
 | 7 | — | node1 (`RecordIntake`) перевіряє: `issuer2` є в `IssuerRegistry`, підпис дійсний, хеша немає в ланцюгу й mempool, квота node2 не вичерпана; додає запис у mempool і відповідає `accepted` |
-| 8 | — | node2 прибирає хеш із множини «у дорозі», запускає спостереження за фіналізацією й повертає 202 `{status: "accepted", document_hash, issuer_id: "issuer2", issued_at}` |
+| 8 | — | node2 прибирає хеш із множини «у дорозі», запускає спостереження за фіналізацією й повертає 202 `{status: "accepted", document_hash, issuer_id: "issuer2", issued_at}`; у журнал аудиту записується `issue_result` зі статусом 202 (хто з працівників видав документ, відомо лише вузлу закладу, не ланцюгу) |
 | 9 | Емітент бачить статус «Прийнято, очікує фіналізації» | SPA переходить до UC-04: підписка на `/ws/blocks` або опитування `GET /documents/{hash}` ([SRS-FUN-50](srs.md#srs-fun-50)) |
 | 10 | — | node1 бере з mempool пакет до 500 записів, формує блок і розсилає `PrePrepare`; вузли обмінюються `Prepare` і `Commit`; після кворуму 3 з 4 кожен вузол перевіряє блок у `ValidationGateway` і записує його через `ChainState` (тимчасовий файл, `fsync`, `os.replace`); індекс `by_document_hash` оновлюється |
 | 11 | Емітент бачить статус «Зареєстровано, блок № N» | `GET /documents/{hash}` на node2 повертає 200 з `block_index`, `merkle_proof`, `issuer_name = "Institution B"` |
@@ -769,6 +817,7 @@ sequenceDiagram
 | AF-01C | 2 (бізнес-валідація) | 5 | Хеш уже є в ланцюгу, mempool або «у дорозі» | Кінець або 1 |
 | AF-01D | 2 (бізнес-валідація) | 3 | Канонічне кодування `metadata` перевищує 1024 байти | 2 |
 | AF-01E | 2 (бізнес-валідація) | 7 | Первинний вузол відхилив запис через вичерпану квоту відправника | 2 (після `Retry-After`) |
+| AF-01F | 2 (бізнес-валідація) | 3 | Сесія відсутня, прострочена чи відкликана (401) або сесія не має права видачі (403) | UC-15, потім 2 |
 
 AF-01A — вузол закладу є первинним:
 
@@ -805,6 +854,14 @@ AF-01E — квота первинного вузла вичерпана:
 | 1 | — | node1 відповідає на `forward_record` повторюваним кодом `not_primary` (переповнення mempool або квоти відправника); node2 прибирає хеш із множини «у дорозі» й повертає 503 `not_primary` із `Retry-After`; підписаний запис не зберігається. Код не розрізняє переповнення і зміну ролі первинного вузла, але обидва випадки клієнт обробляє однаково — повтором |
 | 2 | Емітент бачить «Мережа перевантажена, повтор через N с» | SPA чекає `Retry-After` і повторює запит ([SRS-FUN-55](srs.md#srs-fun-55)); процес повертається на крок 2 |
 
+AF-01F — немає чинної сесії емітента:
+
+| Крок | Дія актора | Реакція та відповідь системи |
+| --- | --- | --- |
+| 1 | — | Вузол відповідає до читання тіла: 401 `unauthenticated` (немає, прострочений або відкликаний токен), 403 `forbidden` (сесія оператора) або 403 `password_change_required`; запис не формується і не підписується; подія `authz_denied` для 403 |
+| 2 | Емітент бачить «Сесія завершилася, увійдіть знову» або повідомлення про роль | SPA очищає токен і переходить до входу (UC-15) або до зміни пароля; видача не повторюється автоматично ([PRD Епік 4 FR-8](PRD.md)) |
+| 3 | Емітент входить і повторно підтверджує видачу | Процес повертається на крок 2 |
+
 **Exception Flows.**
 
 | ID | Назва збою | Умова тригеру |
@@ -814,6 +871,7 @@ AF-01E — квота первинного вузла вичерпана:
 | EF-01C | Відмова первинного вузла після прийняття запису | node1 прийняв запис у mempool і зупинився до пропозиції блоку |
 | EF-01D | Збій запису блоку на диск на одному з вузлів | `store.save` завершився помилкою вводу-виводу (диск заповнений) |
 | EF-01E | Локальний ланцюг вузла закладу недійсний | `ValidityCache.chain_valid = false` під час кроку 3 |
+| EF-01F | Журнал аудиту недоступний | Запис `issue_requested` неможливий (диск, права, пошкоджений хвіст або регресія номера голови журналу) під час кроку 3 |
 
 EF-01A — первинний вузол не відповів:
 
@@ -853,6 +911,14 @@ EF-01E — недійсний локальний ланцюг:
 | --- | --- | --- |
 | 1 | Емітент бачить «Вузол закладу недоступний для видачі» | Вузол відповідає 503 `chain_invalid` із `Retry-After` до формування запису: розширити недійсний ланцюг неможливо, тому запис, прийнятий у такому стані, ніколи не потрапив би в блок |
 | 2 | Оператор бачить `chain_valid = false` і `first_invalid_index` у `GET /node/info` | Синхронізація з пірами замінює пошкоджений суфікс валідним ланцюгом; після цього `chain_valid = true` і видача відновлюється з кроку 2 |
+
+EF-01F — журнал аудиту недоступний (fail-closed):
+
+| Крок | Дії для UI / Користувача | Технічні дії сервера та БД |
+| --- | --- | --- |
+| 1 | Емітент бачить «Видача тимчасово недоступна, повтор через N с» | Вузол відповідає 503 `audit_unavailable` із `Retry-After: 5` ДО підписання: видача без запису аудиту неможлива, тому mempool і ланцюг не змінюються; верифікація, синхронізація й консенсус працюють далі |
+| 2 | Оператор бачить ERROR у журналі вузла з підказкою | `python -m node.accounts audit-verify` вказує на пошкоджений рядок; незавершений хвіст відрізає `audit-repair`; регресія номера голови знімається лише перезапуском вузла |
+| 3 | Емітент повторює подання | Після усунення причини вузол знову перевіряє журнал на наступному запиті (без перезапуску) і видача проходить Happy Path із кроку 2 |
 
 ### 2.6.3 UC-02: Перевірка автентичності документа
 
@@ -1010,6 +1076,7 @@ classDiagram
 - Записи документів і голоси `commit` **вкладено** в документ блоку, а не винесено в окремі колекції. Обґрунтування: цілісність записів гарантує `merkle_root` блоку, а голоси перевіряються разом із блоком (`validate_chain`); читання блоку виконується однією операцією, без об'єднань (JOIN). Розмір документа обмежено зверху: до `MAX_BLOCK_RECORDS` = 500 записів у блоці ([SRS-FUN-14](srs.md#srs-fun-14), [SRS-FUN-36](srs.md#srs-fun-36)), `metadata` ≤ `METADATA_MAX_BYTES` (за замовчуванням 1024 байти канонічного кодування, [SRS-NFR-SEC-04](srs.md#srs-nfr-sec-04)), `commit_signatures` ≤ `len(members)`.
 - Зв'язок між блоками виконано **посиланням** — через `previous_hash`. Посилання на ключі (`issuer_id`, `proposer_id`, `node_id`) вказують на статичні реєстри, що завантажуються з конфігурації; вбудовувати ключі в блок не можна, оскільки ключ підлягає ротації та відкликанню ([SRS-FUN-10](srs.md#srs-fun-10)).
 - Усі числові значення — цілі (JSON не допускає `float`; завантаження сховища відхиляє дробові числа, дублікати ключів і надмірну вкладеність). Мітки часу — Unix epoch у мілісекундах.
+- **Сховище облікових записів (Епік 3b)** — окремий від ланцюга каталог `ACCOUNTS_DIR` (за замовчуванням `<каталог CHAIN_PATH>/accounts` на тому ж томі вузла): `accounts.json` (`{"format_version": 1, "accounts": [...]}`), `sessions.json` (`{"format_version": 1, "sessions": [...]}`) — обидва в канонічному компактному JSON (`blockchain_core.canonicalize`) з `\n`, записуються атомарно (тимчасовий файл, `fsync`, `os.replace`) під `auth.lock`; `audit.log` — JSON Lines з хеш-ланцюжком, лише дописування з `fsync`; `auth.lock` (міжпроцесне блокування вузла й CLI) і `node.lock` (один вузол на каталог). Дані облікових записів не входять у блоки, знімки й відповіді публічних маршрутів; формат ланцюга (версія 2) не змінено.
 - Допоміжні файли поруч зі сховищем: `<path>.lock` (блокування single-writer), `<path>.pbft-state.json` (підписані голоси, блокування, відкритий голос view-change та номер view PBFT; реалізовано в Slice 18), PEM-файли ключів `IssuerKeyPair` і `NodeKeyPair` (права 0600) та каталог знімків ([SRS-FUN-60](srs.md#srs-fun-60)).
 
 ### 2.7.2 Логічна модель (ERD)
@@ -1063,6 +1130,39 @@ erDiagram
         bigint last_seen "epoch ms"
     }
 
+    STAFF_ACCOUNT {
+        uuid account_id PK "accounts.json; лише на вузлі свого закладу"
+        string username UK "3-64 символи, нижній регістр"
+        enum role "issuer, operator"
+        string password_hash "Argon2id; ніколи не повертається API"
+        enum status "active, disabled"
+        bool must_change_password
+        bigint sessions_valid_after "epoch ms; відкликає старші сесії"
+        string created_by "account_id оператора або cli"
+        bigint created_at
+        bigint updated_at
+    }
+    SESSION {
+        uuid session_id PK "sessions.json"
+        char64 token_hash UK "SHA-256 токена; сам токен не зберігається"
+        uuid account_id FK
+        bigint created_at
+        bigint expires_at "created_at + SESSION_TTL_S"
+    }
+    AUDIT_ENTRY {
+        bigint seq PK "audit.log; з 1, без пропусків"
+        enum event "13 типів подій"
+        uuid account_id FK "діючий обліковий запис; NULL для CLI"
+        uuid target_account_id FK "цільовий обліковий запис"
+        char64 document_hash "для issue_requested і issue_result"
+        string source_ip "транспортна IP; NULL для CLI"
+        char64 prev_hash "entry_hash попереднього запису"
+        char64 entry_hash UK "SHA-256 канонічного запису"
+    }
+
+    STAFF_ACCOUNT ||--o{ SESSION : "до MAX_SESSIONS_PER_ACCOUNT"
+    STAFF_ACCOUNT |o--o{ AUDIT_ENTRY : "діє або є ціллю"
+    AUDIT_ENTRY |o--o| AUDIT_ENTRY : "prev_hash посилається на entry_hash"
     BLOCK |o--o| BLOCK : "previous_hash посилається на block_hash"
     BLOCK ||--o{ DOCUMENT_RECORD : "листки Merkle; не менше 1, крім genesis"
     BLOCK ||--o{ COMMIT_SIGNATURE : "кворум PBFT"
@@ -1071,7 +1171,7 @@ erDiagram
     VALIDATOR_KEY ||--o{ COMMIT_SIGNATURE : "голосує"
 ```
 
-Сутність `PEER_INFO` свідомо не має зв'язків: реєстр піров слугує лише для розсилки й структурно відокремлений від `ValidatorSet`, щоб зростання кількості піров не змінювало `n`, `f` і кворум ([SRS-FUN-26](srs.md#srs-fun-26)). Реєстри `ISSUER_KEY` і `VALIDATOR_KEY` статичні, завантажуються з конфігурації під час старту й не змінюються під час роботи вузла. Посилання `DOCUMENT_RECORD.issuer_id` і `BLOCK.proposer_id` розв'язуються за часом: ключ обирається за `retired_at` відносно `block.timestamp` (time-aware resolver), тому зовнішнього ключа в класичному розумінні не існує — перевірку виконує `ChainValidator`, а не СУБД.
+Сутності `STAFF_ACCOUNT`, `SESSION` і `AUDIT_ENTRY` (Епік 3b) свідомо не пов'язані з ланцюгом: `AUDIT_ENTRY.document_hash` — лише значення, а не зовнішній ключ на `DOCUMENT_RECORD`, бо ідентифікатор працівника не повинен потрапляти в ланцюг, а журнал може містити й відхилені спроби видачі. Сутність `PEER_INFO` свідомо не має зв'язків: реєстр піров слугує лише для розсилки й структурно відокремлений від `ValidatorSet`, щоб зростання кількості піров не змінювало `n`, `f` і кворум ([SRS-FUN-26](srs.md#srs-fun-26)). Реєстри `ISSUER_KEY` і `VALIDATOR_KEY` статичні, завантажуються з конфігурації під час старту й не змінюються під час роботи вузла. Посилання `DOCUMENT_RECORD.issuer_id` і `BLOCK.proposer_id` розв'язуються за часом: ключ обирається за `retired_at` відносно `block.timestamp` (time-aware resolver), тому зовнішнього ключа в класичному розумінні не існує — перевірку виконує `ChainValidator`, а не СУБД.
 
 **Нормалізація (3NF).** Атрибути кожної сутності залежать лише від її ключа: `block_hash` і `merkle_root` — похідні від полів блоку та записів, але зберігаються як атрибути свідомо (це криптографічні зобов'язання, перерахунок яких є метою валідації, а не оптимізацією); `issuer_name` не дублюється в записах і підставляється з `ISSUER_KEY.name` під час відповіді API; поле `name` не підписується й не входить до перевірки підпису ([SRS-FUN-70](srs.md#srs-fun-70)). Аномалій оновлення та видалення немає за побудовою: реєстр append-only, операцій зміни й видалення в інтерфейсі `ChainStore` не передбачено ([SRS-FUN-19](srs.md#srs-fun-19)).
 
@@ -1132,6 +1232,21 @@ erDiagram
 | `port` | int | 1…65535 | Порт |
 | `public_key` | string / PEM | ≤ 2048 символів; допустимий тип ключа | Ключ `NodeKeyPair` піра |
 | `last_seen` | int \| null | epoch мс | Остання активність |
+
+**STAFF_ACCOUNT / SESSION / AUDIT_ENTRY** — облікові записи персоналу, сесії та журнал аудиту (Епік 3b; файли каталогу `ACCOUNTS_DIR`, [SRS-FUN-71…78](srs.md#srs-fun-71)).
+
+| Поле | Тип | Обмеження | Опис |
+| --- | --- | --- | --- |
+| `account_id` | string / UUID4 | PK; канонічний нижній регістр | Ідентифікатор облікового запису |
+| `username` | string | `^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$`, перевірка до переведення в нижній регістр; унікальне | Ім'я для входу |
+| `role` | string / enum | `issuer` \| `operator`; HTTP створює лише `issuer` | Роль |
+| `password_hash` | string | Argon2id (t = 3, m = 64 МіБ, p = 4); застарілі параметри ≤ 4× поточних допускаються й перераховуються після входу | Хеш пароля; ніколи не залишає вузол |
+| `status`, `must_change_password` | enum, bool | `active` \| `disabled`; `true` після створення через HTTP і скидання пароля | Стан облікового запису |
+| `sessions_valid_after` | int | epoch мс; `now + 1` під час зміни чи скидання пароля та вимкнення | Сесії, створені раніше, недійсні |
+| `token_hash` (`SESSION`) | string / char(64) | SHA-256 від 43-символьного токена | Ключ пошуку сесії в пам'яті |
+| `expires_at` (`SESSION`) | int | `created_at + SESSION_TTL_S`; не продовжується | Абсолютний строк дії |
+| `seq`, `prev_hash`, `entry_hash` (`AUDIT_ENTRY`) | int, char(64), char(64) | `seq` з 1 без пропусків; `prev_hash` першого запису — 64 нулі | Хеш-ланцюжок журналу ([SRS-FUN-77](srs.md#srs-fun-77)) |
+| `event`, `outcome`, `status`, `error_code` (`AUDIT_ENTRY`) | enum, string, int, string | 13 подій; `outcome` для `issue_result`: `accepted`, `rejected`, `error` | Що сталося та з яким результатом |
 
 ### 2.7.4 План індексування та продуктивність
 
@@ -1490,7 +1605,7 @@ flowchart TD
 | Область | Стан | Примітка |
 | --- | --- | --- |
 | Модель даних | Готово до реалізації | 3NF для логічної моделі; індекси визначено; службові поля обґрунтовано |
-| API-контракт | Готово до генерації SDK та Schemathesis | 6 операцій, 29 кодів помилок, єдина оболонка помилок; поля схем збігаються з моделями Pydantic; модель автентифікації задокументовано |
+| API-контракт | Готово до генерації SDK та Schemathesis | 6 операцій, 29 кодів помилок на момент ЛР №6; після Епіку 3b — 15 операцій (9 нових `/auth/*`, `/admin/*`) і 40 кодів помилок, схема `bearerAuth`; єдина оболонка помилок; поля схем збігаються з моделями Pydantic; модель автентифікації задокументовано |
 | Алгоритми | Відповідають реалізації | Цикли обмежено (500 записів, `MAX_SYNC_BLOCKS`, 5 с на запит, 60 с на піра, подієве очікування); відсутність кворуму не призводить до busy-loop |
 | Трасованість | Готово | Кожен елемент посилається на SRS-FUN/NFR; значення параметрів беруться з SRS 1.3.3 гілки |
 
@@ -1510,7 +1625,7 @@ flowchart TD
 
 | № | Перевірка | Метод | Результат |
 | --- | --- | --- | --- |
-| 1 | Маршрути, методи й параметри матриці п. 2.5.6 проти `openapi.yaml` | Скрипт на `PyYAML` | Шість операцій контракту збігаються; маршрути поза контрактом позначено |
+| 1 | Маршрути, методи й параметри матриці п. 2.5.6 проти `openapi.yaml` | Скрипт на `PyYAML` | Шість операцій контракту збігаються; маршрути поза контрактом позначено. Повторно 2026-12-09 (Епік 3b): 15 операцій, `openapi-spec-validator` — валідний |
 | 2 | Числові ліміти й таймаути в пп. 2.1, 2.4, 2.5, 2.6 (`FORWARD_ACK_TIMEOUT_MS`, `PBFT_ROUND_TIMEOUT_S`, `MAX_PAGE_SIZE`, `MEMPOOL_MAX_SIZE`, ліміти тіл і кадрів) | Пошук у `src/node/config.py`, `body_limit.py`, `connection_manager.py`, `forward.py` | Значення збігаються з кодом |
 | 3 | Коди відповідей у сценаріях UC-01, UC-02 | Порівняння з `REPLY_TO_ERROR` і каталогом п. 2.5.4 | Збіг після виправлення AF-01E (`not_primary` замість `mempool_full`) |
 | 4 | Розмітка Markdown у `docs/` | `markdownlint-cli2` локально та в GitHub Actions (`.github/workflows/docs-linter.yml`) на кожен Pull Request у `master` | 0 помилок |
@@ -1522,7 +1637,7 @@ flowchart TD
 | M8 | DTO `RegisterRequest` ігнорує зайві поля (налаштування Pydantic за замовчуванням), а контракт оголошує `additionalProperties: false` | Відставання коду від контракту | Додати `extra="forbid"` у Розділі 3; вплив на безпеку відсутній: усі поля, що впливають на результат, перевіряються |
 | M9 | Відповідь `GET /documents/{hash}` не містить відкритого ключа емітента, тож браузер не може незалежно перевірити підпис запису | Прогалина контракту | Рішення перед Епіком 4: додати до відповіді `issuer_public_key` або окремий маршрут реєстру емітентів |
 | M10 | Ресурсні ліміти контейнера ([SRS-NFR-INF-04](srs.md#srs-nfr-inf-04): ≤ 1 vCPU, ≤ 512 МіБ) не задано в `docker-compose.yml` | Відставання реалізації | Додати `deploy.resources.limits` до вимірювань продуктивності |
-| R-1 | `POST /documents` не автентифікує клієнта; межа довіри — мережа закладу | Прийнятий ризик ([п. 2.4.1](#241-автентифікація-та-керування-ідентичністю)) | Рішення автора: mTLS-клієнт або ключ API для видачі (зміна SRS п. 6.2) |
+| R-1 | `POST /documents` не автентифікує клієнта; межа довіри — мережа закладу | Прийнятий ризик ([п. 2.4.1](#241-автентифікація-та-керування-ідентичністю)) | **Закрито 2026-12-09 (Епік 3b):** рішенням автора від 2026-12-08 обрано облікові записи емітентів і операторів на вузлі закладу (варіант «d» замість mTLS чи ключа API); SRS п. 6.2 змінено (v1.4) |
 
 **Умови передачі в Розділ 3 (доповнення до таблиці п. 2.8.5).**
 
@@ -1531,12 +1646,12 @@ flowchart TD
 | 4 | `extra="forbid"` для `RegisterRequest` | M8 | SRS-NFR-SEC-04 |
 | 5 | Ключ емітента у відповіді верифікації | M9 | SRS-FUN-52 |
 | 6 | Ресурсні ліміти контейнера | M10 | SRS-NFR-INF-04 |
-| 7 | Контроль доступу до видачі | R-1 | SRS п. 6.2 |
+| 7 | Контроль доступу до видачі | R-1 (закрито, Епік 3b) | SRS п. 6.2, SRS-FUN-71…80 |
 
 ## Висновки до розділу 2
 
 Для системи обрано реплікований модульний моноліт: кожен заклад освіти керує одним вузлом-валідатором, а мережа з n ≤ 10 вузлів узгоджує спільний ланцюг консенсусом PBFT або PoW. Вибір обґрунтовано кількісно: шлях верифікації не торкається консенсусу (індекс у пам'яті, O(1)), що відповідає цілі p95 ≤ 200 мс; пряма повнозв'язна сітка без брокера дає 24 повідомлення консенсусу на блок при n = 4, а пакетування до 500 записів у блоці забезпечує ≥ 50 записів/с. Патерни рівня коду (Strategy для консенсусу, порт сховища, Single Writer з атомарною точкою фіксації, єдина точка валідації, Composition Root) усувають конкретні види зв'язності; CQRS, Unit of Work і Singleton свідомо відхилено з поясненням.
 
-Модель даних, контракт API з 6 операцій і 29 кодами помилок, карта з 10 маршрутів і три наскрізні потоки даних узгоджені між собою та з кодом. Сценарії UC-01 і UC-02 описують не лише Happy Path, а й транзакційні межі: підписаний запис не зберігається, доки його не прийняв первинний вузол; повтор після втраченої відповіді не створює дубліката; збій запису на диск не порушує узгодженості стану, а відставання вузла усуває синхронізація. Контур безпеки спирається на криптографічну автентичність (ECDSA P-256 закладів і вузлів), строгу валідацію входів, ліміти ресурсів і повну валідацію кожного блоку; облікових записів і паролів у системі немає за рішенням SRS.
+Модель даних, контракт API з 6 операцій і 29 кодами помилок, карта з 10 маршрутів і три наскрізні потоки даних узгоджені між собою та з кодом. Сценарії UC-01 і UC-02 описують не лише Happy Path, а й транзакційні межі: підписаний запис не зберігається, доки його не прийняв первинний вузол; повтор після втраченої відповіді не створює дубліката; збій запису на диск не порушує узгодженості стану, а відставання вузла усуває синхронізація. Контур безпеки спирається на криптографічну автентичність (ECDSA P-256 закладів і вузлів), строгу валідацію входів, ліміти ресурсів і повну валідацію кожного блоку. Доступ до видачі з Епіку 3b обмежено обліковими записами персоналу на вузлі закладу (Argon2id, непрозорі Bearer-сесії, блокування входу, локальний журнал аудиту з хеш-ланцюжком), тоді як верифікація залишилася без облікових записів; ризик R-1 закрито.
 
-Архітектуру визнано готовою до реалізації Епіків 4–6 з трасованим відставанням: обмеження частоти запитів (M6), TLS 1.3, ресурсні ліміти контейнера (M10), розширення контракту верифікації (M9) і рішення щодо контролю доступу до видачі (R-1). Якість текстів Розділу 2 контролює автоматична перевірка `markdownlint` у GitHub Actions на кожен Pull Request.
+Архітектуру визнано готовою до реалізації Епіків 4–6 з трасованим відставанням: обмеження частоти запитів (M6), TLS 1.3, ресурсні ліміти контейнера (M10) і розширення контракту верифікації (M9); контроль доступу до видачі (R-1) реалізовано в Епіку 3b. Якість текстів Розділу 2 контролює автоматична перевірка `markdownlint` у GitHub Actions на кожен Pull Request.

@@ -26,7 +26,7 @@
 ## Технологічний стек
 
 | Шар | Технології |
-|---|---|
+| --- | --- |
 | Backend / блокчейн-вузол | Python, FastAPI, asyncio |
 | Мережева взаємодія вузлів | REST, WebSocket |
 | Хешування та структури даних | SHA-256, Merkle-дерева |
@@ -35,7 +35,6 @@
 | Розгортання та мережа вузлів | Docker, docker-compose |
 | Аналіз та візуалізація результатів дослідження | matplotlib, plotly |
 | Децентралізоване зберігання документів (опційно) | IPFS |
-
 
 ## Запуск мережі вузлів (Docker)
 
@@ -90,15 +89,18 @@ for p in 8001 8002 8003 8004; do curl -s http://127.0.0.1:$p/node/info; echo; do
 
 У відповіді `GET /node/info` — `issuer_id` та `issuer_name` (Institution A–D), `n = 4`, `f = 1`, `peer_health` з трьома іншими вузлами, `chain_valid = true`.
 
-**Крок 2. Видати документ в установі B (`node2`).**
+**Крок 2. Видати документ в установі B (`node2`).** Видача потребує сесії емітента цієї установи: створіть обліковий запис на томі `node2` (без `--require-password-change`, щоб одразу видавати), увійдіть і передайте токен у заголовку `Authorization`.
 
 ```bash
+printf '%s\n' "$REG_PASSWORD" | docker compose --profile accounts run --rm -T accounts-node2 create --role issuer --username registrar2 --password-stdin
+TOKEN=$(curl -s -X POST http://127.0.0.1:8002/auth/login -H 'content-type: application/json' \
+  -d "{\"username\":\"registrar2\",\"password\":\"$REG_PASSWORD\"}" | python -c "import json,sys; print(json.load(sys.stdin)['token'])")
 HASH=$(printf 'diploma-demo' | sha256sum | cut -d' ' -f1)
-curl -s -X POST http://127.0.0.1:8002/documents -H 'content-type: application/json' \
+curl -s -X POST http://127.0.0.1:8002/documents -H 'content-type: application/json' -H "Authorization: Bearer $TOKEN" \
   -d "{\"hash\":\"$HASH\",\"metadata\":{\"title\":\"Diploma\"}}"
 ```
 
-Відповідь `202`; якщо прийшла `503` (`no_primary` — первинний вузол ще узгоджується), повторіть за секунду.
+Відповідь `202`; якщо прийшла `503` (`no_primary` — первинний вузол ще узгоджується), повторіть за секунду. Без заголовка або з простроченим токеном вузол відповідає `401 unauthenticated`, сесія оператора отримує `403 forbidden`. Токен діє 1 год (`SESSION_TTL_S`); вихід — `POST /auth/logout`. Кожна видача фіксується в журналі аудиту `node2` (`issue_requested` / `issue_result`), а в блок потрапляє лише заклад (`issuer2`), без імені працівника.
 
 **Крок 3. Перевірити документ в установі C (`node3`).**
 
@@ -112,7 +114,7 @@ curl -s http://127.0.0.1:8003/documents/$HASH
 
 ```bash
 docker compose stop node4
-# видайте ще один документ на node2 (як у кроці 2) — він з'явиться на node1–node3
+# видайте ще один документ на node2 (як у кроці 2, з тим самим $TOKEN) — він з'явиться на node1–node3
 docker compose start node4
 curl -s http://127.0.0.1:8004/node/info    # дочекайтеся serving = true і tip_index, як у решти вузлів
 ```
@@ -148,7 +150,7 @@ python -m pytest tests/node/test_compose_smoke.py tests/node/test_mixed_mode.py 
 python -m pytest tests/node/test_compose_failures.py -v    # потрібна зупинена демо-мережа (docker compose down)
 ```
 
-Живі перевірки в `test_compose_smoke.py` пропускаються, якщо мережа не запущена; вони працюють в обох режимах. Щоб пропуск не маскувався зеленим результатом, задайте `REQUIRE_LIVE=1` (наприклад, `REQUIRE_LIVE=1 python -m pytest tests/node/test_compose_smoke.py -v`): тоді відсутня або не готова мережа дає помилку, а не пропуск.
+Живі перевірки в `test_compose_smoke.py` пропускаються, якщо мережа не запущена; вони працюють в обох режимах і самі створюють тестового емітента на `node2` (через `accounts-node2`) та входять ним перед видачею. Щоб пропуск не маскувався зеленим результатом, задайте `REQUIRE_LIVE=1` (наприклад, `REQUIRE_LIVE=1 python -m pytest tests/node/test_compose_smoke.py -v`): тоді відсутня або не готова мережа дає помилку, а не пропуск.
 
 ### Запуск окремого вузла без Docker
 

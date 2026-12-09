@@ -117,7 +117,7 @@ tests/{infra,benchmarks,docs}/  tests/test_layering.py
 # Epic 3b (Slices 3b-1…3b-9)
 src/node/accounts/{__init__,__main__,model,fileio,store,passwords,sessions,audit,rate_limit,service,cli}.py  # no FastAPI imports
 src/node/api/{json_body,security,auth,admin}.py
-tests/node/{auth_helpers,uvicorn_helpers}.py  tests/node/test_{accounts,auth,admin,documents_auth,documents_audit}_*.py
+tests/node/{auth_helpers,uvicorn_helpers}.py  tests/node/test_{accounts,auth,admin}_*.py  tests/node/test_documents_auth.py
 ```
 
 `benchmarks/` may import `src/*`; `src/*` never imports `benchmarks/` or `attacks/`.
@@ -545,7 +545,7 @@ Not a numbered slice: a cross-cutting pass over Epics 2–3 as built (Slices 2�
 
 ### Rules for every Epic 3b slice
 
-- `node.accounts` never imports `fastapi`, `starlette`, `node.api`, `node.main`, `node.context`, `node.consensus` or `node.network`. `blockchain_core` is not modified; the node uses only the public `blockchain_core.canonicalize`. The AST test from 3b-1 runs in every later slice's Verify.
+- `node.accounts` never imports `fastapi`, `starlette`, `node.api`, `node.main`, `node.context`, `node.consensus` or `node.network`. `blockchain_core` is not modified; the node uses only the public `blockchain_core.canonicalize` and `blockchain_core.sha256_hex` (as built, commit 86e4177: every JSON encoding and SHA-256 in `node.accounts` goes through them). The AST test from 3b-1 runs in every later slice's Verify.
 - `src/node/accounts/__init__.py` is edited only in 3b-1 (docstring) and 3b-7 (facade exports), so W2 slices never collide on it.
 - New tests are flat in `tests/node/` with unique `test_accounts_*` / `test_auth_*` / `test_admin_*` names (no `__init__.py`; the rootdir-unique basename rule).
 - Tests inject a cheap hasher with the production interface, except `[REAL-HASH]` rows. Passwords in fixtures are random per run (FR-20). POSIX-only tests carry `skipif(sys.platform == "win32")`.
@@ -556,6 +556,7 @@ Not a numbered slice: a cross-cutting pass over Epics 2–3 as built (Slices 2�
 
 ### Slice 3b-1: Accounts domain model and file primitives
 
+- **Status:** DONE (commit 7beb2c5; wave-1 review fixes 32cac95).
 - **Wave:** 1. **Depends on:** Slice 19. **Est.:** ~170 prod lines (3–4 days).
 - **Use cases:** UC-AC-1-E3, UC-AC-1-E4, UC-AC-5-A1, UC-AC-5-E12 (helpers), UC-AC-9-E2/E10/E11 (policy), UC-AC-17-A4, UC-AC-24-A2/A3/E2/E3/EC1/EC3 (primitives).
 - **Test cases:** closed: TC-AC-17.6. Unit groundwork (closed in 3b-6/3b-8/3b-9): TC-AC-1.11, 1.12, 5.4, 5.10–5.12, 5.23, 9.6, 9.12, 9.13, 24.3, 24.6, 24.7, 14.15.
@@ -579,6 +580,7 @@ Not a numbered slice: a cross-cutting pass over Epics 2–3 as built (Slices 2�
 
 ### Slice 3b-2: Argon2id password hasher, hash slots and login limiter
 
+- **Status:** DONE (commit 47b96c2; wave-1 review fixes 32cac95). As built: a stored hash with older Argon2id parameters (≤ 4× the current cost, salt and tag 16..64 bytes) stays verifiable and a cheaper one is padded with one dummy verification, so the FR-7 rehash works (added in 3b-8).
 - **Wave:** 1. **Depends on:** Slice 19. **Est.:** ~120 prod lines (2–3 days).
 - **Use cases:** UC-AC-5-E2/E7/E12/E13, UC-AC-5-A4, UC-AC-6 (all flows as pure logic), UC-AC-17-A1/A3, UC-AC-25-EC4 (key `"<unknown>"`).
 - **Test cases:** closed: TC-AC-17.3 `[REAL-HASH]`, 17.5. Unit groundwork for TC-AC-6.1–6.22 and 5.17/5.27/6.9/6.17 (closed in 3b-8).
@@ -600,6 +602,7 @@ Not a numbered slice: a cross-cutting pass over Epics 2–3 as built (Slices 2�
 
 ### Slice 3b-3: Request pipeline — strict JSON parser, prefix body limits, `no-store`, CORS, Bearer header parsing, `AuthConfig`, proxy-header flag
 
+- **Status:** DONE (commit d6f2c47). As built: `parse_strict` redacts unknown field names as `"<extra>"` in `details`; prefix-limited bodies are pre-buffered before routing.
 - **Wave:** 2. **Depends on:** 3b-1 (`Principal`/`Role` types; `Principal` lives in `node.accounts.model`, added by the wave-1 review fix, and 3b-7 re-exports it from the `node.accounts` facade). **Est.:** ~185 gross / ~135 net prod lines (3–4 days); ~50 lines move from `documents.py` to `json_body.py`.
 - **Use cases:** UC-AC-18 (all), UC-AC-19-P/A1/A2/A3/E1/E4/EC2/EC4/EC5/EC6, UC-AC-25-E1/A2/EC3, UC-AC-7-E6 and UC-AC-8-E3 (header grammar), UC-AC-10-E3/E8 (401/403 mapping).
 - **Test cases:** closed: TC-AC-18.2, 18.4, 18.5(a,b), 18.8, 18.11, 19.1, 19.3, 19.5, 19.10, 25.4, 25.7. Groundwork for TC-AC-7.16, 26.2, 26.4 (closed in 3b-8/3b-9).
@@ -629,6 +632,7 @@ Not a numbered slice: a cross-cutting pass over Epics 2–3 as built (Slices 2�
 
 ### Slice 3b-4: Account store — fresh read-modify-write under `auth.lock`, atomic state change with audit rollback, session file
 
+- **Status:** DONE (commit 52bb614; `blockchain_core` public API follow-up 86e4177; POSIX fixture modes 887165a). As built: `accounts.json` and `sessions.json` are compact canonical JSON plus `\n`; no `os.replace` retry on Windows (a failed replace is a clean `503`/exit `2`).
 - **Wave:** 2. **Depends on:** 3b-1. **Est.:** ~190 prod lines (3–4 days). **At threshold.** Fallback: move `SessionFile` into 3b-7 `sessions.py`.
 - **Use cases:** UC-AC-4-A1/E1/E2 (accounts part)/E6 (B-2), UC-AC-23-P/A2/E1/E2/E3/E6, UC-AC-24-P/E4/EC1, UC-AC-7-EC5, UC-AC-2-A3.
 - **Test cases:** store-level forms of TC-AC-23.1–23.5, 23.8–23.11, 24.5, 24.6, 7.20, 4.10, 4.11 (per B-2), 4.14, 4.15 (closed end-to-end in 3b-6 for the CLI and 3b-8/3b-9 for HTTP).
@@ -646,12 +650,13 @@ Not a numbered slice: a cross-cutting pass over Epics 2–3 as built (Slices 2�
 
 ### Slice 3b-5: Hash-chained audit log — append, head tracking, verify, paged read, tail repair
 
+- **Status:** DONE (commit 24f754b; follow-up 86e4177). As built: 13 audit events (the plan text said 15).
 - **Wave:** 2. **Depends on:** 3b-1. **Est.:** ~190 prod lines (3–5 days). **At threshold.** Fallback: `read_page` goes to 3b-9.
 - **Use cases:** UC-AC-14 (all; E8 at library level), UC-AC-3 (library), UC-AC-22 (library), UC-AC-13-EC1…EC10 (paging/filter semantics), UC-AC-11-EC (field rules), UC-AC-17 (no secrets in entries).
 - **Test cases:** closed at library level: TC-AC-14.1–14.3, 14.5–14.10, 14.12–14.14, 14.16–14.18, 26.5. CLI forms of section 3 and 22 close in 3b-6; 14.4/14.11 close in 3b-8/3b-9.
 - **Files:** `src/node/accounts/audit.py` `[new]`, `tests/node/test_accounts_audit.py` `[new]`
 - **Changes:**
-  - `Event` enum (15 events incl. `audit_tail_repaired`); `FIELDS` (the 17 fields); `outcome_for_status` (D-3: 2xx `accepted`, 4xx `rejected`, 5xx `error`); `make_entry(...)` with no parameter that could carry a password, token or hash. `username` on `login_failure` is kept only if it matches the pattern.
+  - `Event` enum (13 events incl. `audit_tail_repaired`; the earlier "15" was a miscount); `FIELDS` (the 17 fields); `outcome_for_status` (D-3: 2xx `accepted`, 4xx `rejected`, 5xx `error`); `make_entry(...)` with no parameter that could carry a password, token or hash. `username` on `login_failure` is kept only if it matches the pattern.
   - `AuditLog(path, lock, wall_ms)`:
     - `open_check()` returns `ok`, `torn_tail(line)` or `invalid_last_line(line)`, and remembers the head `seq`.
     - `append(entry)` under `auth.lock`: re-read the head; on-disk head `seq` lower than remembered → sticky `HeadRegression` (D-5; `repair_tail` never clears it, B-5). Then `seq`/`prev_hash` (64 zeros first); `entry_hash = SHA-256(canonicalize(entry without entry_hash))`; ONE `os.write` of `canonicalize(entry) + b"\n"` on an `O_APPEND` fd + `fsync`; a short write is an error.
@@ -665,6 +670,7 @@ Not a numbered slice: a cross-cutting pass over Epics 2–3 as built (Slices 2�
 
 ### Slice 3b-6: Bootstrap CLI `python -m node.accounts` and compose `accounts-node1..4`
 
+- **Status:** DONE (commit 57241f9). As built: a `--username` value starting with `-` must use the `--username=-abc` form (argparse).
 - **Wave:** 3. **Depends on:** 3b-2, 3b-4, 3b-5. **Est.:** ~175 prod lines + compose YAML (3–4 days).
 - **Use cases:** UC-AC-1, UC-AC-2, UC-AC-3, UC-AC-21, UC-AC-22, UC-AC-23-A1/E3, UC-AC-17-E4/E5/EC3/EC5, UC-AC-24-E2 (CLI).
 - **Test cases:** closed: TC-AC-1.1–1.34 except 1.6 and 1.27 (node running → 3b-8); TC-AC-2.1–2.25 except 2.4, 2.6, 2.25 (→ 3b-8); TC-AC-3.1–3.21; TC-AC-21.1–21.13 (`compose`); TC-AC-22.1–22.17 except 22.15 (→ 3b-9); CLI forms of TC-AC-23.1–23.11; TC-AC-17.11.
@@ -686,6 +692,7 @@ Not a numbered slice: a cross-cutting pass over Epics 2–3 as built (Slices 2�
 
 ### Slice 3b-7: Sessions, accounts service core (auth-degraded mode), node wiring
 
+- **Status:** DONE (commit 40313f4; POSIX fixture modes 887165a). As built: with `--workers 2` the second worker is refused by the CHAIN store lock first (`ChainStoreLockedError`); `node.lock` `BootError` applies to a second node with its own chain (TC-AC-24.4 amended).
 - **Wave:** 3. **Depends on:** 3b-2, 3b-3, 3b-4, 3b-5. **Est.:** ~200 prod lines (4–5 days). **At threshold.** Fallback: move the runtime re-evaluation (D-2) into 3b-8.
 - **Use cases:** UC-AC-4 (boot side), UC-AC-7 (validation rules), UC-AC-20-P/A1/A3/A4/A5/E1/E2, UC-AC-24-E1/EC2/EC3/EC4/EC5, UC-AC-18-P/A2/EC5, UC-AC-17-E3.
 - **Test cases:** closed: TC-AC-24.2, 24.4 (UVI `--workers 2`), 24.7, 24.8, 24.9, 4.16, 4.18, 4.22 `[WIN]`, 18.1, 18.3, 18.5(c,d,e), 18.10, 14.15; unit groundwork for sections 7 and 20.
@@ -711,6 +718,7 @@ Not a numbered slice: a cross-cutting pass over Epics 2–3 as built (Slices 2�
 
 ### Slice 3b-8: Login, logout, who-am-I, change password (`/auth/*`)
 
+- **Status:** DONE (commit c4ba50d). As built: rehash is compare-and-set; change-password checks the lone-surrogate and FR-5 policy of `new_password` before the lockout and the verification.
 - **Wave:** 4. **Depends on:** 3b-6, 3b-7. **Est.:** ~200 prod lines (4–5 days). **At threshold.** Fallback: `3b-8b` = change-password.
 - **Use cases:** UC-AC-5, UC-AC-6, UC-AC-7, UC-AC-8, UC-AC-9 (except E7/E8 surfaces), UC-AC-4 (HTTP), UC-AC-20 (auth columns), UC-AC-23-A3/E4/E5, UC-AC-24-P/A3/A4, UC-AC-25 (login parts).
 - **Test cases:** closed: TC-AC-5.1–5.36; 6.1–6.22 except 6.20 `[BLOCKED-E6]`; 7.1–7.23; 8.1–8.13; 9.2–9.17; 4.1–4.23 except 4.19 `[BLOCKED-E6]` (POST /documents and /admin columns re-asserted in 3b-9); 25.1–25.3, 25.5, 25.6, 25.8 (login part); 24.1, 24.3 `[WIN]`; 1.6, 1.27, 2.4, 2.6, 2.25, 14.4; 17.7, 17.8 and 17.9 (login/change parts); 19.2 and 19.9 (`/auth`); 20.x `/auth` columns.
@@ -735,10 +743,11 @@ Not a numbered slice: a cross-cutting pass over Epics 2–3 as built (Slices 2�
 
 ### Slice 3b-9: Admin endpoints, `POST /documents` authorization + issuance audit, migration of existing tests (Epic 3b gate)
 
+- **Status:** DONE (commit 70dcda6). As built: `/admin/accounts` lists in creation order; upper-case UUIDs are canonicalised; `issue_result` of an unhandled exception carries `error_code = internal_error`; the planned `test_documents_audit.py` and `test_auth_surfaces.py` were merged into `test_documents_auth.py`.
 - **Wave:** 5. **Depends on:** 3b-8. **Est.:** ~200 prod lines (5–6 days incl. test migration). **At threshold.** Fallback: `3b-9a` documents gate + audit + migration / `3b-9b` admin.
 - **Use cases:** UC-AC-10, UC-AC-11, UC-AC-12, UC-AC-13, UC-AC-15, UC-AC-16, UC-AC-9-E7/E8, UC-AC-20 (remaining columns), UC-AC-23 (HTTP), UC-AC-24-E4/EC1 (HTTP), UC-AC-19-E1/E2/E4.
 - **Test cases:** closed: TC-AC-10.1–10.23; 11.1–11.22; 12.1–12.30; 13.1–13.17; 15.1–15.16; 16.1–16.9 except 16.3 `[BLOCKED-E6]`; 9.1; 14.11; 22.15; 18.6; 18.9; 19.2, 19.6–19.9 (`/admin`); 20.1–20.13 (remaining columns); HTTP forms of 23.1–23.11; 24.5; 24.6; 17.1, 17.2, 17.4, 17.10; 25.8 (issuance part); 26.1–26.4, 26.6, 26.8. With this slice every non-blocked TC-AC row except manual 26.7 (→ D3b) is implemented.
-- **Files:** `src/node/accounts/service.py`, `src/node/api/admin.py` `[new]`, `src/node/api/documents.py`, `src/node/main.py`, `tests/node/auth_helpers.py` `[new]`, `tests/node/test_admin_accounts.py` `[new]`, `tests/node/test_admin_audit.py` `[new]`, `tests/node/test_documents_auth.py` `[new]`, `tests/node/test_documents_audit.py` `[new]`, `tests/node/test_auth_surfaces.py` `[new]`, `tests/node/network_helpers.py`, `tests/node/test_app_hardening.py`, `tests/node/test_documents_hardening.py`, `tests/node/test_documents_submit.py`, `tests/node/test_forward_mapping.py`, `tests/node/test_forward_record.py`, `tests/node/test_metrics.py`, `tests/node/test_pow.py`, `tests/node/test_startup_sync.py`, `tests/node/test_compose_smoke.py`
+- **Files:** `src/node/accounts/service.py`, `src/node/api/admin.py` `[new]`, `src/node/api/documents.py`, `src/node/main.py`, `tests/node/auth_helpers.py` `[new]`, `tests/node/test_admin_accounts.py` `[new]`, `tests/node/test_admin_audit.py` `[new]`, `tests/node/test_documents_auth.py` `[new]` (as built it also holds the planned `test_documents_audit.py` and `test_auth_surfaces.py` cases), `tests/node/network_helpers.py`, `tests/node/test_app_hardening.py`, `tests/node/test_documents_hardening.py`, `tests/node/test_documents_submit.py`, `tests/node/test_forward_mapping.py`, `tests/node/test_forward_record.py`, `tests/node/test_metrics.py`, `tests/node/test_pow.py`, `tests/node/test_startup_sync.py`, `tests/node/test_compose_smoke.py`
 - **Changes:**
   - **documents.py** — `submit_document` gains `principal = Depends(require_role("issuer"))`, so authentication runs before the body is read. Order per FR-13:
     1. `parse_strict` + `validate_metadata_size` (moved BEFORE the readiness check, D-1);
@@ -771,6 +780,7 @@ Not a numbered slice: a cross-cutting pass over Epics 2–3 as built (Slices 2�
 
 ### D3b (Deliverable, not a TDD slice): Epic 3b documentation sync
 
+- **Status:** DONE 2026-12-09 (doc-sync commit after 70dcda6): PRD v2.4, SRS 1.4.0, use cases rev. 3, QA §28 resolved (+TC-AC-12.31, 13.18 with tests), OpenAPI 1.1.0, Chapter 2, Chapter 3 Epic 3b subsection, Modelio diagram, README, F2 vault.
 - **Wave:** 6. **Depends on:** 3b-9 (code merged and reviewed; the CHANGELOG entry is written by `/merge-ready`, not here). **Est.:** ~1 week.
 - **Use cases / TCs:** TC-AC-26.7 (manual demo walk-through), TC-AC-19.4 (manual README check); QA §28 closure.
 - **Files and what to change** (every edit must match the code as built; run the grep sweep before and after):

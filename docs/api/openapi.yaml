@@ -1,21 +1,34 @@
 openapi: 3.0.3
 info:
   title: Document Verification Node API
-  version: 1.0.0
+  version: 1.1.0
   description: |
     Client and peer REST contract of one validator node of the decentralized
     document verification network (container "Node", C4 level 2; SPA -> Node and
     Node -> Node over HTTPS, TLS 1.3).
 
-    Authentication model (SRS section 6.2): the API has no user accounts, no OAuth2/OIDC
-    and no JWT. Read endpoints are public: a verifier does not have to trust the node,
-    because the Merkle proof and the ECDSA signature are checked locally.
-    Issuer authenticity is carried by the application-layer ECDSA P-256 signature of
-    the DocumentRecord, created by the node with the IssuerKeyPair of its own
-    institution and verified against the IssuerRegistry. Node identity is
-    carried by NodeKeyPair signatures on the WebSocket channels (/ws/blocks, /ws/pbft),
-    which are outside this REST contract. Every operation therefore declares
-    `security: []` explicitly.
+    Authentication model (SRS section 6.2, PRD Epic 3b): staff accounts live on the
+    node of their own institution. Two roles: `issuer` (may call `POST /documents`) and
+    `operator` (manages issuer accounts and reads the audit log under `/admin/*`). A
+    staff member logs in with `POST /auth/login` (username and password, Argon2id on the
+    node) and receives an opaque Bearer token (43 characters, no JWT, no OAuth2/OIDC);
+    the node stores only the SHA-256 of the token. Operations that need a session
+    declare `security: [bearerAuth: []]`; a missing or invalid token is `401
+    unauthenticated` with `WWW-Authenticate: Bearer`, a wrong role is `403 forbidden`,
+    and a session that must change its password may call only `GET /auth/me`,
+    `POST /auth/change-password` and `POST /auth/logout` (else `403
+    password_change_required`). Authentication is checked BEFORE the body is parsed.
+    Responses under `/auth/*` and `/admin/*` carry `Cache-Control: no-store`; their
+    request bodies are limited to 4 KiB (`413 payload_too_large`).
+
+    Verification stays account-free: the read endpoints are public (`security: []`),
+    because the Merkle proof and the ECDSA signature are checked locally and a verifier
+    does not have to trust the node. Issuer authenticity is carried by the
+    application-layer ECDSA P-256 signature of the DocumentRecord, created by the node
+    with the IssuerKeyPair of its own institution and verified against the
+    IssuerRegistry; the staff account is never written to the chain (it is recorded in
+    the node's local audit log). Node identity is carried by NodeKeyPair signatures on
+    the WebSocket channels (/ws/blocks, /ws/pbft), which are outside this REST contract.
 
     Conventions: every error uses the envelope `Error`; hashes are 64 lowercase hex
     characters (SHA-256); signatures are lowercase hex (ECDSA P-256, low-S);
@@ -40,13 +53,24 @@ tags:
     description: Read-only access to the local chain replica (also used for synchronization).
   - name: network
     description: Node status and the peer registry.
+  - name: auth
+    description: Staff login, logout, session info and password change (PRD Epic 3b).
+  - name: admin
+    description: Operator-only management of issuer accounts and reading of the audit log (PRD Epic 3b).
 paths:
   /documents:
     post:
       tags: [documents]
       operationId: submitDocument
-      summary: Submit a document hash for issuance
+      summary: Submit a document hash for issuance (issuer session required)
       description: |
+        Requires `Authorization: Bearer <token>` of an ACTIVE `issuer` account of this node
+        whose password change is not pending. Check order: authentication (before the
+        body is read, `401`), role (`403`), body validation (`413`/`422`, BEFORE the
+        readiness check, so an invalid body to a node that is not ready is `422`), then
+        the fail-closed audit entry `issue_requested` (`503 audit_unavailable`, nothing is
+        signed), then the Epic 3 path below, and finally the `issue_result` audit entry.
+
         Accepts an UNSIGNED `{hash, metadata}` pair. The node signs the resulting
         DocumentRecord server-side with the IssuerKeyPair of its own institution and puts
         it into the mempool (on a non-primary PBFT node the record is forwarded to the
@@ -65,6 +89,8 @@ paths:
               metadata:
                 title: Bachelor diploma
                 holder: Student ID 434-A-17
+      security:
+        - bearerAuth: []
       responses:
         '202':
           description: The record is signed and accepted into the mempool.
@@ -72,8 +98,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/IssueAccepted'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
         '403':
-          description: The primary does not know the issuer of this node (`unregistered_issuer`, relayed from a forwarded submission).
+          description: |
+            The session is not allowed to issue: an `operator` session (`forbidden`) or a
+            session that must change its password first (`password_change_required`); or
+            the primary does not know the issuer of this node (`unregistered_issuer`,
+            relayed from a forwarded submission).
           content:
             application/json:
               schema:
@@ -115,7 +147,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '503':
-          $ref: '#/components/responses/NotReady'
+          description: |
+            Retryable refusal with `Retry-After`: the account store cannot be read
+            (`auth_store_unavailable`, 5 s), the audit entry `issue_requested` cannot be
+            written (`audit_unavailable`, 5 s; nothing is signed), or one of the readiness
+            codes of `NotReady` (`not_ready`, `chain_invalid`, `no_primary`, `not_primary`,
+            `mempool_full`, `forward_timeout`, `forward_unavailable`).
+          headers:
+            Retry-After:
+              $ref: '#/components/headers/RetryAfter'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /documents/{hash}:
     get:
       tags: [documents]
@@ -309,8 +353,420 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Log in with username and password
+      description: |
+        Public. Verifies the password with Argon2id on the node. Every failure (unknown
+        username, wrong password, disabled account, invalid username pattern) gives the
+        same `401 invalid_credentials` with the same timing. Failures are counted per
+        username and per transport IP (sliding window); a locked key is `429
+        login_rate_limited` with `Retry-After`. The response carries `Cache-Control: no-store`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Logged in; the token is shown only here.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '401':
+          description: Invalid username or password (`invalid_credentials`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/LoginRateLimited'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+  /auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      summary: Revoke the current session
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: The session is revoked.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+  /auth/me:
+    get:
+      tags: [auth]
+      operationId: whoAmI
+      summary: Current account and session expiry
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The account of the session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+  /auth/change-password:
+    post:
+      tags: [auth]
+      operationId: changePassword
+      summary: Change the own password (revokes every session of the account)
+      description: |
+        Check order: a lone surrogate or a policy violation of `new_password` is `422`
+        (not counted); then the lockout (`429`), the hash slot (`503 login_busy`), the
+        verification of `current_password` (`403 invalid_current_password`, counted as a
+        failed login); a new password equal to the current one is `422` after a
+        successful verification. On success every session of the account, including the
+        current one, is revoked and the user logs in again.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+      responses:
+        '204':
+          description: Password changed; all sessions of the account are revoked.
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          description: The current password is wrong (`invalid_current_password`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/LoginRateLimited'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+  /admin/accounts:
+    post:
+      tags: [admin]
+      operationId: createIssuerAccount
+      summary: Create an issuer account (operator only)
+      description: |
+        Creates an ACTIVE `issuer` with `must_change_password = true`. Operators are
+        created only offline with the CLI `python -m node.accounts`; a `role` field in the
+        body is `422`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAccountRequest'
+      responses:
+        '201':
+          description: Account created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: The username is taken (`username_taken`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+    get:
+      tags: [admin]
+      operationId: listAccounts
+      summary: List accounts in creation order (operator only)
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: 1..`MAX_PAGE_SIZE`; omitted means `min(100, MAX_PAGE_SIZE)`; a larger value is `422` (not clamped).
+          schema:
+            type: integer
+            minimum: 1
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        '200':
+          description: One page of accounts (no password hashes).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountList'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+  /admin/accounts/{account_id}/disable:
+    post:
+      tags: [admin]
+      operationId: disableAccount
+      summary: Disable an issuer account (idempotent; revokes its sessions)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      responses:
+        '200':
+          $ref: '#/components/responses/AccountChanged'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrProtected'
+        '404':
+          $ref: '#/components/responses/AccountNotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+  /admin/accounts/{account_id}/enable:
+    post:
+      tags: [admin]
+      operationId: enableAccount
+      summary: Enable an issuer account (idempotent)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      responses:
+        '200':
+          $ref: '#/components/responses/AccountChanged'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrProtected'
+        '404':
+          $ref: '#/components/responses/AccountNotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+  /admin/accounts/{account_id}/reset-password:
+    post:
+      tags: [admin]
+      operationId: resetPassword
+      summary: Set a new password for an issuer account (operator only)
+      description: |
+        Sets `must_change_password = true` and revokes every session of the account.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetPasswordRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/AccountChanged'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrProtected'
+        '404':
+          $ref: '#/components/responses/AccountNotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+  /admin/audit:
+    get:
+      tags: [admin]
+      operationId: readAuditLog
+      summary: Read the local audit log, newest first (operator only)
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: 1..`MAX_PAGE_SIZE`; omitted means `min(50, MAX_PAGE_SIZE)`; a larger value is `422` (not clamped).
+          schema:
+            type: integer
+            minimum: 1
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: event
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/AuditEvent'
+        - name: account_id
+          in: query
+          required: false
+          description: Matches entries where the account is the acting OR the target account.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: One page of entries and the count of entries matching the filters.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditPage'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        Opaque session token from `POST /auth/login` (43 characters, `[A-Za-z0-9_-]`).
+        Header grammar: `Authorization: Bearer <token>` (scheme case-insensitive, one
+        space, exactly one header). Absolute expiry after `SESSION_TTL_S`; revoked by
+        logout, password change, password reset and disable.
+  headers:
+    RetryAfter:
+      description: Seconds until the client may retry.
+      schema:
+        type: integer
+        minimum: 1
+  parameters:
+    AccountId:
+      name: account_id
+      in: path
+      required: true
+      description: Account UUID (any letter case; a malformed id is `422`).
+      schema:
+        type: string
+        format: uuid
   responses:
+    Unauthenticated:
+      description: Missing, malformed, unknown, expired or revoked token, or a disabled account (`unauthenticated`).
+      headers:
+        WWW-Authenticate:
+          description: Always `Bearer`.
+          schema:
+            type: string
+            example: Bearer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: The session has the wrong role (`forbidden`) or must change its password first (`password_change_required`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    ForbiddenOrProtected:
+      description: |
+        Wrong role (`forbidden`), password change pending (`password_change_required`) or
+        the target is an operator account, which only the CLI may change
+        (`operator_account_protected`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    AccountNotFound:
+      description: No account with this id (`not_found`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    AccountChanged:
+      description: The account after the change (unchanged when the call was a repeat).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Account'
+    PayloadTooLarge:
+      description: The request body exceeds the limit (`payload_too_large`; 4 KiB under `/auth/` and `/admin/`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    ValidationError:
+      description: |
+        Validation failed (`validation_error`): invalid JSON, unknown field, repeated JSON
+        key, a password outside 12..128 code points or equal to the username, an invalid
+        username, a bad paging value or filter.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    LoginRateLimited:
+      description: Too many failed logins for this username or source IP (`login_rate_limited`).
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    AuthUnavailable:
+      description: |
+        Retryable refusal with `Retry-After`: no password-hash slot within 2 s
+        (`login_busy`, 1 s; endpoints that hash a password), the account store cannot be
+        read or written (`auth_store_unavailable`, 2 s for a lock timeout, otherwise 5 s;
+        also the auth-degraded mode), or a fail-closed audit entry cannot be written
+        (`audit_unavailable`, 5 s).
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
     TooManyRequests:
       description: Rate limit exceeded (`rate_limited`).
       headers:
@@ -672,6 +1128,205 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PeerOut'
+    Username:
+      type: string
+      pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$'
+      description: 3..64 ASCII characters; checked against the pattern first, then folded to lower case (stored and returned in lower case).
+    Password:
+      type: string
+      minLength: 12
+      maxLength: 128
+      description: 12..128 Unicode code points, no normalisation, must differ from the username (case-insensitive).
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [username, password]
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+    AccountSummary:
+      type: object
+      required: [account_id, username, role, must_change_password]
+      properties:
+        account_id:
+          type: string
+          format: uuid
+        username:
+          $ref: '#/components/schemas/Username'
+        role:
+          type: string
+          enum: [issuer, operator]
+        must_change_password:
+          type: boolean
+    LoginResponse:
+      type: object
+      required: [token, token_type, expires_at, expires_in_s, account]
+      properties:
+        token:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{43}$'
+        token_type:
+          type: string
+          enum: [Bearer]
+        expires_at:
+          $ref: '#/components/schemas/EpochMillis'
+        expires_in_s:
+          type: integer
+        account:
+          $ref: '#/components/schemas/AccountSummary'
+    Me:
+      allOf:
+        - $ref: '#/components/schemas/AccountSummary'
+        - type: object
+          required: [expires_at]
+          properties:
+            expires_at:
+              $ref: '#/components/schemas/EpochMillis'
+    ChangePasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [current_password, new_password]
+      properties:
+        current_password:
+          type: string
+        new_password:
+          $ref: '#/components/schemas/Password'
+    CreateAccountRequest:
+      type: object
+      additionalProperties: false
+      required: [username, password]
+      properties:
+        username:
+          $ref: '#/components/schemas/Username'
+        password:
+          $ref: '#/components/schemas/Password'
+    ResetPasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [new_password]
+      properties:
+        new_password:
+          $ref: '#/components/schemas/Password'
+    Account:
+      type: object
+      description: Exactly these eight fields; no password hash, no session data.
+      required: [account_id, username, role, status, must_change_password, created_at, updated_at, created_by]
+      properties:
+        account_id:
+          type: string
+          format: uuid
+        username:
+          $ref: '#/components/schemas/Username'
+        role:
+          type: string
+          enum: [issuer, operator]
+        status:
+          type: string
+          enum: [active, disabled]
+        must_change_password:
+          type: boolean
+        created_at:
+          $ref: '#/components/schemas/EpochMillis'
+        updated_at:
+          $ref: '#/components/schemas/EpochMillis'
+        created_by:
+          type: string
+          description: The `account_id` of the creating operator, or the literal `cli` for accounts created with the CLI.
+    AccountList:
+      type: object
+      required: [accounts, total]
+      properties:
+        accounts:
+          type: array
+          items:
+            $ref: '#/components/schemas/Account'
+        total:
+          type: integer
+    AuditEvent:
+      type: string
+      enum:
+        - login_success
+        - login_failure
+        - login_lockout
+        - logout
+        - password_changed
+        - issue_requested
+        - issue_result
+        - authz_denied
+        - account_created
+        - account_disabled
+        - account_enabled
+        - password_reset
+        - audit_tail_repaired
+    AuditEntry:
+      type: object
+      description: |
+        One line of the hash-chained local audit log (`entry_hash` = SHA-256 over the
+        canonical entry without `entry_hash`; `prev_hash` links to the previous entry).
+        Never contains a password, a hash or a token.
+      required: [seq, ts, event, request_id, account_id, username, role, cli_user, target_account_id, document_hash, removed_bytes, outcome, status, error_code, source_ip, prev_hash, entry_hash]
+      properties:
+        seq:
+          type: integer
+          minimum: 1
+        ts:
+          $ref: '#/components/schemas/EpochMillis'
+        event:
+          $ref: '#/components/schemas/AuditEvent'
+        request_id:
+          type: string
+          nullable: true
+        account_id:
+          type: string
+          nullable: true
+        username:
+          type: string
+          nullable: true
+        role:
+          type: string
+          nullable: true
+        cli_user:
+          type: string
+          nullable: true
+        target_account_id:
+          type: string
+          nullable: true
+        document_hash:
+          type: string
+          nullable: true
+        removed_bytes:
+          type: integer
+          nullable: true
+        outcome:
+          type: string
+          nullable: true
+        status:
+          type: integer
+          nullable: true
+        error_code:
+          type: string
+          nullable: true
+        source_ip:
+          type: string
+          nullable: true
+        prev_hash:
+          allOf:
+            - $ref: '#/components/schemas/Hash64'
+          description: '`entry_hash` of the previous entry; 64 zeros for `seq` 1.'
+        entry_hash:
+          $ref: '#/components/schemas/Hash64'
+    AuditPage:
+      type: object
+      required: [entries, total]
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEntry'
+        total:
+          type: integer
     Error:
       type: object
       required: [error]
@@ -712,6 +1367,17 @@ components:
                 - rate_limited
                 - http_error
                 - internal_error
+                - unauthenticated
+                - forbidden
+                - password_change_required
+                - invalid_credentials
+                - login_rate_limited
+                - login_busy
+                - auth_store_unavailable
+                - audit_unavailable
+                - invalid_current_password
+                - username_taken
+                - operator_account_protected
             message:
               type: string
             details:

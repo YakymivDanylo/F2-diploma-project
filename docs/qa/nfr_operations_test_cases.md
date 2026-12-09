@@ -1,6 +1,8 @@
 # Test Cases: Non-Functional Requirements and Operations (Epic 6)
 
 > Based on [PRD](../PRD.md) and [Use Cases](../use-cases/nfr_operations_use_cases.md)
+>
+> Updated 2026-12-09 (Epic 3b as built, PRD v2.4): NF-TC-5.2 and NF-TC-5.11 now expect the OWASP rows API1, API2 and API5 to cite Epic 3b (issuer/operator accounts) as the control for the authenticated endpoints; benchmarks that call `POST /documents` log in once outside the timed region (PRD Epic 3b NFR "Performance").
 
 This document covers PRD Epic 6 (v1.9, FR-1 to FR-23): Prometheus export and the Prometheus/Grafana stack (Slice 30), API hardening (Slices 31a/31b), TLS 1.3 and the dev CA (Slices 32a/32b), container hardening, snapshots and CI gates (Slices 33a/33b), and the NFR measurement suite and reporting (Slices 34-35). Every E6-UC scenario in `nfr_operations_use_cases.md` is mapped below, one test case per scenario.
 
@@ -134,7 +136,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 | # | Use Case | Test Case | Expected Result |
 | --- | ---------- | ----------- | ----------------- |
 | NF-TC-5.1 | E6-UC-5 primary | Docs check on `docs/security/owasp_api_top10_checklist.md` | Exactly rows API1:2023 to API10:2023; each has a control and an Epic/FR/test reference; all 10 filled |
-| NF-TC-5.2 | E6-UC-5-A1 | Inspect the API2 row | Marked "not applicable" with a written reason tied to the PRD scope (intentionally unauthenticated read endpoints) |
+| NF-TC-5.2 | E6-UC-5-A1 | Inspect the API2 row | Since Epic 3b (PRD v2.4, 2026-12-09) API2 (broken authentication) is APPLICABLE to `POST /documents`, `/auth/*` and `/admin/*`: the row cites Epic 3b FR-7..FR-13 (Argon2id, uniform login failure, lockout, opaque hashed session tokens) and `tests/node/test_auth_*.py`; it stays "not applicable" with a written reason only for the intentionally unauthenticated read endpoints |
 | NF-TC-5.3 | E6-UC-5-A2 | Inspect the row for unauthenticated `POST /peers/register` | Marked "accepted risk" with reason and the measuring epic (Epic 5) |
 | NF-TC-5.4 | E6-UC-5-E1 | Docs check against a copy with a missing category, a blank cell and a cell with only "TBD" | Check fails for each |
 | NF-TC-5.5 | E6-UC-5-E2 | Docs check against a copy citing a nonexistent test file, FR and endpoint | Dangling references are detected and fail the check; the real checklist passes |
@@ -143,7 +145,7 @@ Only Epic 6 additions are tested here (check 4 of the handler order and PoW bloc
 | NF-TC-5.8 | E6-UC-5-EC1 | Inspect API4 and API8 rows | Reference `RATE_LIMIT_PER_MIN`, `RATE_LIMIT_EXEMPT_VALIDATORS`, `INSECURE_DEV_MODE`, `proxy_headers=False`, single worker, and the XFF control |
 | NF-TC-5.9 | E6-UC-5-EC2 | Run the dangling-evidence check on a checklist reusing the same control in two rows | Duplicate evidence references are allowed (no failure) |
 | NF-TC-5.10 | E6-UC-5-EC3 | Compare the application's route list (including `GET /metrics`) with the API9 inventory row | Every route, including `GET /metrics`, appears in the inventory; a new unlisted route fails the check |
-| NF-TC-5.11 | E6-UC-5-EC4 | Inspect API5/API1 rows | Cite the insider threat model (attackers hold CA-signed certs), application-layer `NodeKeyPair` gating, and per-service key isolation (NF-TC-10.9, NF-TC-29.5) |
+| NF-TC-5.11 | E6-UC-5-EC4 | Inspect API5/API1 rows | Cite the insider threat model (attackers hold CA-signed certs), application-layer `NodeKeyPair` gating, and per-service key isolation (NF-TC-10.9, NF-TC-29.5); for the HTTP API they also cite Epic 3b as the control: API1 (object level) — an issuer acts only on its own node, operator accounts are protected targets (`403 operator_account_protected`); API5 (function level) — role checks `issuer` for `POST /documents` and `operator` for `/admin/*` (`403 forbidden`), tested in `tests/node/test_documents_auth.py` and `tests/node/test_admin_accounts.py` |
 | NF-TC-5.12 | E6-UC-5-EC5 | Inspect the `forward_record` row | Cites the Epic 3 FR-22 closed enum as the contract and Epic 6 FR-6 as only the `IssuerRegistry` addition; does not claim the channel as an Epic 6 deliverable |
 
 ---
