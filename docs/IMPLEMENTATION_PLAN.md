@@ -718,7 +718,7 @@ Not a numbered slice: a cross-cutting pass over Epics 2–3 as built (Slices 2�
 
 ### Slice 3b-8: Login, logout, who-am-I, change password (`/auth/*`)
 
-- **Status:** DONE (commit c4ba50d). As built: rehash is compare-and-set; change-password checks the lone-surrogate and FR-5 policy of `new_password` before the lockout and the verification.
+- **Status:** DONE (commit c4ba50d). As built: rehash is compare-and-set; change-password checks the lone-surrogate and FR-5 policy of `new_password` before the lockout and the verification. The planned `test_auth_cross_process.py` cases (a real CLI subprocess revoking sessions, TC-AC-7.5) live in `test_auth_sessions_http.py`.
 - **Wave:** 4. **Depends on:** 3b-6, 3b-7. **Est.:** ~200 prod lines (4–5 days). **At threshold.** Fallback: `3b-8b` = change-password.
 - **Use cases:** UC-AC-5, UC-AC-6, UC-AC-7, UC-AC-8, UC-AC-9 (except E7/E8 surfaces), UC-AC-4 (HTTP), UC-AC-20 (auth columns), UC-AC-23-A3/E4/E5, UC-AC-24-P/A3/A4, UC-AC-25 (login parts).
 - **Test cases:** closed: TC-AC-5.1–5.36; 6.1–6.22 except 6.20 `[BLOCKED-E6]`; 7.1–7.23; 8.1–8.13; 9.2–9.17; 4.1–4.23 except 4.19 `[BLOCKED-E6]` (POST /documents and /admin columns re-asserted in 3b-9); 25.1–25.3, 25.5, 25.6, 25.8 (login part); 24.1, 24.3 `[WIN]`; 1.6, 1.27, 2.4, 2.6, 2.25, 14.4; 17.7, 17.8 and 17.9 (login/change parts); 19.2 and 19.9 (`/auth`); 20.x `/auth` columns.

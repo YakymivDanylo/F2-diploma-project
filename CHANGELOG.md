@@ -2,6 +2,12 @@
 
 All notable changes to this project, newest first. Entries are grouped by UTC date.
 
+## 2026-12-09
+
+### Add issuer and operator accounts with an audit log (Epic 3b) — 15:09 UTC
+**Summary:** Only logged-in staff of an institution can now issue documents, and every issuance is recorded; anyone can still verify a document without an account.
+**Details:** Each institution's node now has its own staff accounts: issuers issue documents, operators manage issuer accounts and read the audit log. Staff log in with a password and get a session that expires after an hour; repeated wrong passwords lock the login for 15 minutes. Every issuance attempt is written to a tamper-evident local log, and only the institution, never the staff member, goes into the blockchain. Verification still needs no account.
+
 ## 2026-12-01
 
 ### Run a four-institution demo network in Docker (Slice 19) — 10:37 UTC
