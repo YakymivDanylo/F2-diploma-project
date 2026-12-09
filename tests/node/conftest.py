@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
+from auth_helpers import auth_node, fast_hash, wall  # noqa: F401 - Epic 3b fixtures
 from node_helpers import NodeEnv, pem_of
 
 from blockchain_core import generate_issuer_keypair, generate_node_keypair, save_key_pair

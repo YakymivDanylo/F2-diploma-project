@@ -21,6 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from blockchain_core import Block, public_key_from_pem
 from blockchain_core.keys import PublicKey
+from node.api.auth import router as auth_router
 from node.api.chain import router as chain_router
 from node.api.documents import router as documents_router
 from node.api.metrics import router as metrics_router
@@ -378,6 +379,7 @@ def create_app(
   app.include_router(chain_router)
   app.include_router(documents_router)
   app.include_router(metrics_router)
+  app.include_router(auth_router)
   app.include_router(ws_blocks_router)
   # Every request body is capped (DEFAULT_BODY_LIMIT unless listed). JSON escapes can inflate
   # metadata up to ~3x its canonical size; 4x plus slack is safe for /documents.

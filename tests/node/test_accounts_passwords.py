@@ -491,7 +491,10 @@ def test_unusable_stored_hash_takes_the_dummy_path_real_hash(stored: str) -> Non
   asyncio.run(main())
 
 
-def test_stored_hash_with_other_cost_takes_the_dummy_path_real_hash() -> None:
+def test_outdated_cheaper_hash_verifies_and_is_padded_with_the_dummy_real_hash() -> None:
+  """FR-7 / TC-AC-5.32: an older (cheaper) Argon2id hash still verifies, so the login can
+  rehash it; the dummy is verified as well so the attempt is never faster than an unknown
+  username (FR-9)."""
   password = _pw()
   weak = argon2.PasswordHasher(time_cost=1, memory_cost=8, parallelism=1).hash(password)
 
@@ -499,7 +502,27 @@ def test_stored_hash_with_other_cost_takes_the_dummy_path_real_hash() -> None:
     hasher = _SpyHasher()
     pool = HashPool(hasher, workers=1)
     try:
-      assert await pool.verify_or_dummy(weak, password) is False
+      assert await pool.verify_or_dummy(weak, password) is True
+      assert hasher.verified == [weak, pool.dummy_hash]
+      assert await pool.verify_or_dummy(weak, _pw()) is False
+      assert await pool.needs_rehash(weak) is True
+    finally:
+      pool.close()
+
+  asyncio.run(main())
+
+
+def test_too_expensive_stored_hash_takes_the_dummy_path_real_hash() -> None:
+  """A doctored hash demanding more than 4x the memory must not be computed (DoS guard)."""
+  salt = base64.b64encode(b"s" * 16).decode().rstrip("=")
+  digest = base64.b64encode(b"h" * 32).decode().rstrip("=")
+  costly = f"$argon2id$v=19$m={4 * 65536 + 1},t=3,p=4${salt}${digest}"
+
+  async def main() -> None:
+    hasher = _SpyHasher()
+    pool = HashPool(hasher, workers=1)
+    try:
+      assert await pool.verify_or_dummy(costly, _pw()) is False
       assert hasher.verified == [pool.dummy_hash]
     finally:
       pool.close()

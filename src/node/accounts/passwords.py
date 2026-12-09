@@ -57,29 +57,50 @@ def make_hasher() -> PasswordHasher:
   return PasswordHasher.from_parameters(argon2.profiles.RFC_9106_LOW_MEMORY)
 
 
+MAX_COST_FACTOR = 4  # a stored hash may cost at most 4x the current parameters (DoS guard)
+
+
+def _parameters(encoded: str) -> argon2.Parameters | None:
+  if not encoded.isascii() or not encoded.startswith("$argon2id$"):
+    return None
+  try:
+    return argon2.extract_parameters(encoded)
+  except (InvalidHashError, ValueError):
+    return None
+
+
 def argon2_hash_check(hasher: PasswordHasher) -> Callable[[str], bool]:
-  """A stored hash is usable only if it is ASCII, Argon2id and has exactly the hasher's
-  parameters; anything else (corrupt body, other variant, other cost) takes the dummy path so
-  its verification time cannot differ from an unknown username."""
-  expected = (
-    argon2.Type.ID,
-    hasher.time_cost,
-    hasher.memory_cost,
-    hasher.parallelism,
-    hasher.salt_len,
-    hasher.hash_len,
-  )
+  """A stored hash is usable if it is ASCII Argon2id that parses and costs at most
+  `MAX_COST_FACTOR` times the hasher's parameters. Older (cheaper) parameters stay usable so
+  the login can verify and then rehash them (FR-7); anything else takes the dummy path, so a
+  corrupt or doctored hash costs exactly one dummy verification."""
 
   def check(encoded: str) -> bool:
-    if not encoded.isascii() or not encoded.startswith("$argon2id$"):
-      return False
-    try:
-      p = argon2.extract_parameters(encoded)
-    except (InvalidHashError, ValueError):
-      return False
-    return (p.type, p.time_cost, p.memory_cost, p.parallelism, p.salt_len, p.hash_len) == expected
+    p = _parameters(encoded)
+    return (
+      p is not None
+      and p.type is argon2.Type.ID
+      and 1 <= p.time_cost <= MAX_COST_FACTOR * hasher.time_cost
+      and 8 <= p.memory_cost <= MAX_COST_FACTOR * hasher.memory_cost
+      and 1 <= p.parallelism <= MAX_COST_FACTOR * hasher.parallelism
+      and 16 <= p.salt_len <= 64  # RFC 9106 salt; a short salt or tag marks a corrupt body
+      and 16 <= p.hash_len <= 64
+    )
 
   return check
+
+
+def argon2_cheaper(hasher: PasswordHasher) -> Callable[[str], bool]:
+  """True for a stored hash that is cheaper to verify than the current parameters: its
+  verification is followed by a dummy one, so an outdated hash is never FASTER than an unknown
+  username (FR-9)."""
+  current = hasher.time_cost * hasher.memory_cost
+
+  def cheaper(encoded: str) -> bool:
+    p = _parameters(encoded)
+    return p is not None and p.time_cost * p.memory_cost < current
+
+  return cheaper
 
 
 def _ascii_only(encoded: str) -> bool:
@@ -99,6 +120,7 @@ class HashPool:
     slot_wait_s: float = DEFAULT_SLOT_WAIT_S,
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     hash_ok: Callable[[str], bool] | None = None,
+    dummy_hash: str | None = None,
   ) -> None:
     if workers < 1:
       raise ValueError("workers must be >= 1")
@@ -108,10 +130,14 @@ class HashPool:
     if hash_ok is None:
       hash_ok = argon2_hash_check(hasher) if isinstance(hasher, PasswordHasher) else _ascii_only
     self._hash_ok = hash_ok
+    self._cheaper = (
+      argon2_cheaper(hasher) if isinstance(hasher, PasswordHasher) else (lambda _encoded: False)
+    )
     self._sem = asyncio.Semaphore(workers)
     self._executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="argon2")
-    # Same parameters as real hashes; the password is random and discarded.
-    self.dummy_hash = hasher.hash(secrets.token_urlsafe(32))
+    # Same parameters as real hashes; the password is random and discarded. A caller may pass
+    # one made with this hasher in advance (the node makes it at boot off the event loop).
+    self.dummy_hash = dummy_hash or hasher.hash(secrets.token_urlsafe(32))
 
   def close(self) -> None:
     """Stop accepting work and drop queued work; never blocks the caller (a running Argon2
@@ -212,12 +238,18 @@ class HashPool:
         log.warning("stored password hash is malformed or has unexpected parameters")
       else:
         try:
-          return self._hasher.verify(encoded, password)
+          matched = self._hasher.verify(encoded, password)
         except VerifyMismatchError:
-          return False
+          matched = False
         except InvalidHashError:
           log.warning("stored password hash could not be parsed")
+          matched = None
         # any other exception is a hasher fault (e.g. memory) and propagates
+        if matched is not None:
+          if self._cheaper(encoded):  # pad an outdated, cheaper hash to the current cost
+            with contextlib.suppress(VerifyMismatchError, InvalidHashError):
+              self._hasher.verify(self.dummy_hash, password)
+          return matched
     # Same cost as a real verification; the result is discarded.
     candidate = password.encode("utf-8", "surrogatepass").decode("utf-8", "replace")
     with contextlib.suppress(VerifyMismatchError, InvalidHashError):

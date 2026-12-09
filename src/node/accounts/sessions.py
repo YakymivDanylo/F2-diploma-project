@@ -78,6 +78,9 @@ class SessionIndex:
   def find(self, hashed: str) -> Session | None:
     return self._by_hash.get(hashed)
 
+  def get(self, session_id: str) -> Session | None:
+    return next((s for s in self._by_hash.values() if s.session_id == session_id), None)
+
   def issue(self, account_id: str) -> IssuedSession:
     """A new session; expired ones are purged and, above the per-account cap, the OLDEST
     sessions of the account are revoked. Nothing changes in memory if persisting fails."""

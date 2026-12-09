@@ -15,25 +15,55 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
 import sys
 import time
-from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Awaitable, Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, ParamSpec, Protocol, TypeVar
 
-from node.accounts.audit import AuditLog, HeadRegression
-from node.accounts.errors import AuditUnavailable, StoreUnavailable, Unauthenticated
+from node.accounts.audit import AuditLog, Event, HeadRegression, make_entry
+from node.accounts.errors import (
+  AuditUnavailable,
+  InvalidCredentials,
+  InvalidCurrentPassword,
+  PasswordRejected,
+  RateLimited,
+  StoreUnavailable,
+  Unauthenticated,
+)
 from node.accounts.fileio import (
   FileLock,
   LockTimeout,
   check_permissions,
   ensure_dir_0700,
 )
-from node.accounts.model import Account, Principal, Role, Status
+from node.accounts.model import (
+  Account,
+  PasswordPolicyError,
+  Principal,
+  Role,
+  Session,
+  Status,
+  check_password,
+  has_lone_surrogate,
+  is_valid_username,
+  normalize_username,
+)
+from node.accounts.passwords import DEFAULT_SLOT_WAIT_S, Hasher, HashPool, make_hasher
+from node.accounts.rate_limit import LoginLimiter, ip_key, username_key
 from node.accounts.sessions import SessionIndex, session_valid, token_hash
-from node.accounts.store import AccountStore, SessionFile, StoreProblem
+from node.accounts.store import (
+  AccountStore,
+  AuditFailed,
+  SessionFile,
+  StateUncertain,
+  StoreProblem,
+  change_password,
+  set_hash,
+)
 
 log = logging.getLogger("node.auth")
 
@@ -80,6 +110,17 @@ class NodeLockTaken(Exception):
   """Another node process holds `node.lock` of this accounts directory (deployment error)."""
 
 
+class _HashChanged(Exception):
+  """The stored hash changed between verification and rehash (nothing is written)."""
+
+
+@dataclass(frozen=True, slots=True)
+class LoginResult:
+  token: str  # handed out once, never stored or logged
+  session: Session
+  account: Account
+
+
 @dataclass(frozen=True, slots=True)
 class Cause:
   kind: Literal["store", "audit"]
@@ -100,6 +141,9 @@ class AccountService:
     lock_clock: Callable[[], float] | None = None,
     lock_sleep: Callable[[float], None] | None = None,
     platform: str = sys.platform,
+    hasher: Hasher | None = None,
+    slot_wait_s: float = DEFAULT_SLOT_WAIT_S,
+    slot_sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
   ) -> None:
     self.directory = Path(directory)
     self.config = config
@@ -117,6 +161,20 @@ class AccountService:
       wall_ms=wall_ms,
     )
     self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="auth-io")
+    self._hasher: Hasher = hasher or make_hasher()
+    self._slot_wait_s = slot_wait_s
+    self._slot_sleep = slot_sleep
+    self._dummy: Future[str] | None = None
+    self._pool: HashPool | None = None
+    # in-memory login failure tracker (FR-10); used on the event loop only
+    self.limiter = LoginLimiter(
+      per_username=config.login_max_failures_per_username,
+      per_ip=config.login_max_failures_per_ip,
+      window_s=config.login_failure_window_s,
+      lockout_s=config.login_lockout_s,
+      max_tracked=config.login_max_tracked_keys,
+      mono=mono,
+    )
     self._node_lock: FileLock | None = None
     self._accounts: dict[str, Account] | None = None  # None = not validated (fail closed)
     self._key: object = None
@@ -146,6 +204,8 @@ class AccountService:
     return service
 
   def _boot(self) -> None:
+    # the dummy hash of FR-9 (same parameters as real hashes) is made at boot, off the caller
+    self._dummy = self._executor.submit(self._hasher.hash, secrets.token_urlsafe(32))
     try:
       ensure_dir_0700(self.directory)
     except OSError as exc:
@@ -212,6 +272,8 @@ class AccountService:
     if self._closed:
       return
     self._closed = True
+    if self._pool is not None:
+      self._pool.close()
     self._executor.shutdown(wait=True, cancel_futures=True)
     if self._node_lock is not None:
       self._node_lock.release()
@@ -345,3 +407,261 @@ class AccountService:
       must_change_password=account.must_change_password,
       session_id=session.session_id,
     )
+
+  # --- login, logout, me, change password (FR-8 to FR-12) ------------------------------------
+
+  async def hash_pool(self) -> HashPool:
+    """The Argon2id slots (`LOGIN_MAX_CONCURRENT_HASHES`), made with the boot-time dummy."""
+    if self._pool is None:
+      assert self._dummy is not None
+      dummy = await asyncio.wrap_future(self._dummy)
+      if self._pool is None:
+        self._pool = HashPool(
+          self._hasher,
+          self.config.login_max_concurrent_hashes,
+          slot_wait_s=self._slot_wait_s,
+          sleep=self._slot_sleep,
+          dummy_hash=dummy,
+        )
+    return self._pool
+
+  def _locked_out(self, user_key: str, address_key: str) -> None:
+    wait = self.limiter.check(user_key, address_key)
+    if wait is not None:
+      raise RateLimited(wait)
+
+  def _best_effort(self, entry: dict[str, object]) -> None:
+    """FR-15.7(c): a failed append is logged at ERROR and changes nothing else."""
+    try:
+      self.audit.append(entry)
+    except Exception as exc:  # noqa: BLE001 - any audit fault, the response stays the same
+      log.error("audit append failed for %s (%s)", entry.get("event"), type(exc).__name__)
+
+  def _login_account(self, username: str | None) -> Account | None:
+    """auth-io: the store and the audit log must be usable; the active account or None."""
+    self.ensure_audit()
+    if username is None:
+      return None
+    accounts = self._refresh()
+    for account in accounts.values():
+      if account.username == username:
+        return account if account.status is Status.ACTIVE else None
+    return None
+
+  async def login(self, username: object, password: str, source_ip: str | None) -> LoginResult:
+    """Order (FR-9, FR-10): limiter -> store/audit usable -> slot -> limiter again -> one
+    Argon2id verification (dummy for unknown/disabled/invalid) -> session -> fail-closed
+    `login_success`. Every failure is the same `InvalidCredentials`."""
+    valid = isinstance(username, str) and is_valid_username(username)
+    user = normalize_username(username) if valid else None  # type: ignore[arg-type]
+    ukey, ikey = username_key(user), ip_key(source_ip)
+    self._locked_out(ukey, ikey)
+    account = await self.run_io(self._login_account, user)
+    pool = await self.hash_pool()
+    encoded = None if account is None else account.password_hash
+    ok = await pool.verify_or_dummy(encoded, password, recheck=lambda: self._locked_out(ukey, ikey))
+    if not ok or account is None:
+      started = self.limiter.record_failure(ukey, ikey)
+      await self.run_io(self._log_failure, username, source_ip, started, "invalid_credentials")
+      raise InvalidCredentials()
+    self.limiter.reset_username(ukey)
+    verified = {account.password_hash}
+    if await pool.needs_rehash(account.password_hash):
+      try:
+        new_hash = await pool.hash(password)
+        await self.run_io(self._store_rehash, account.account_id, account.password_hash, new_hash)
+        verified.add(new_hash)
+      except Exception as exc:  # noqa: BLE001 - FR-7: the login still succeeds
+        log.warning("password rehash could not be stored (%s)", type(exc).__name__)
+    return await self.run_io(self._open_session, account.account_id, verified, source_ip)
+
+  def _log_failure(
+    self, username: object, source_ip: str | None, lockout: bool, error_code: str
+  ) -> None:
+    # only a username matching the FR-5 pattern is stored (FR-15.4), for both events
+    valid = isinstance(username, str) and is_valid_username(username)
+    name = normalize_username(username) if valid else None  # type: ignore[arg-type]
+    for event in (Event.LOGIN_FAILURE, Event.LOGIN_LOCKOUT) if lockout else (Event.LOGIN_FAILURE,):
+      self._best_effort(
+        make_entry(
+          event=event,
+          ts=self._wall_ms(),
+          outcome="failure",
+          username=name,
+          source_ip=source_ip,
+          status=401 if error_code == "invalid_credentials" else 403,
+          error_code=error_code,
+        )
+      )
+
+  def _store_rehash(self, account_id: str, old_hash: str, new_hash: str) -> None:
+    """Compare-and-set: the rehash is written only if the stored hash is still the verified
+    one, so a password changed meanwhile (CLI, another request) is never overwritten."""
+
+    def apply(accounts: tuple[Account, ...]) -> tuple[tuple[Account, ...], Account]:
+      current = next((a for a in accounts if a.account_id == account_id), None)
+      if current is None or current.password_hash != old_hash:
+        raise _HashChanged()
+      return set_hash(accounts, account_id, new_hash, now_ms=self._wall_ms())
+
+    try:
+      self.store.mutate(apply, lambda _account: None)  # same password: no audited change
+    except _HashChanged:
+      log.info("password rehash skipped: the stored hash changed meanwhile")
+
+  def _open_session(
+    self, account_id: str, verified: set[str], source_ip: str | None
+  ) -> LoginResult:
+    """auth-io: re-check the FRESH account (it may have been disabled or its password changed
+    while hashing), issue and persist the session, then append `login_success` (fail closed:
+    on failure the session is discarded, D-6)."""
+    account = self._refresh().get(account_id)
+    if account is None or account.status is not Status.ACTIVE:
+      raise InvalidCredentials()
+    if account.password_hash not in verified:
+      raise InvalidCredentials()
+    try:
+      issued = self.sessions.issue(account.account_id)
+    except LockTimeout:
+      raise StoreUnavailable(2) from None
+    except OSError:
+      raise StoreUnavailable(STORE_RETRY_AFTER) from None
+    try:
+      self.audit.append(
+        make_entry(
+          event=Event.LOGIN_SUCCESS,
+          ts=self._wall_ms(),
+          outcome="success",
+          account_id=account.account_id,
+          username=account.username,
+          role=account.role,
+          source_ip=source_ip,
+          status=200,
+        )
+      )
+    except Exception as exc:  # noqa: BLE001 - any audit fault fails the login closed
+      try:
+        self.sessions.revoke(issued.session.session_id)
+      except Exception:  # noqa: BLE001 - the orphan session expires by TTL (D-6)
+        log.error("could not discard the session of a login whose audit entry failed")
+      log.error("login_success could not be audited (%s); no token issued", type(exc).__name__)
+      raise AuditUnavailable() from None
+    return LoginResult(issued.token, issued.session, account)
+
+  async def logout(self, principal: Principal, source_ip: str | None) -> None:
+    await self.run_io(self._logout, principal, source_ip)
+
+  def _logout(self, principal: Principal, source_ip: str | None) -> None:
+    try:
+      self.sessions.revoke(principal.session_id)  # in memory first: always effective
+    except LockTimeout:
+      raise StoreUnavailable(2) from None
+    except OSError:
+      raise StoreUnavailable(STORE_RETRY_AFTER) from None  # L9
+    finally:
+      self._best_effort(
+        make_entry(
+          event=Event.LOGOUT,
+          ts=self._wall_ms(),
+          outcome="success",
+          account_id=principal.account_id,
+          username=principal.username,
+          role=principal.role,
+          source_ip=source_ip,
+          status=204,
+        )
+      )
+
+  async def session_expiry(self, principal: Principal) -> int:
+    session = await self.run_io(self.sessions.get, principal.session_id)
+    if session is None:
+      raise Unauthenticated()
+    return session.expires_at
+
+  async def change_password(
+    self, principal: Principal, current: str, new: str, source_ip: str | None
+  ) -> None:
+    """FR-12: wrong current password -> counted failure + `InvalidCurrentPassword`; policy
+    or equal -> `PasswordRejected`; atomic with `password_changed`; revokes every session."""
+    # policy first (TC-AC-9.6): a lone surrogate in either field or a weak new password is a
+    # `422` that is never counted and costs no hash
+    try:
+      if has_lone_surrogate(current):
+        raise PasswordPolicyError("password must not contain unpaired surrogate code points")
+      check_password(new, principal.username)
+    except PasswordPolicyError as exc:
+      raise PasswordRejected(str(exc)) from None
+    ukey, ikey = username_key(principal.username), ip_key(source_ip)
+    self._locked_out(ukey, ikey)
+    account = await self.run_io(self._current_account, principal.account_id)
+    pool = await self.hash_pool()
+    ok = await pool.verify_or_dummy(
+      account.password_hash, current, recheck=lambda: self._locked_out(ukey, ikey)
+    )
+    if not ok:
+      started = self.limiter.record_failure(ukey, ikey)
+      await self.run_io(
+        self._log_failure, principal.username, source_ip, started, "invalid_current_password"
+      )
+      raise InvalidCurrentPassword()
+    if new == current:  # after verification, not counted (TC-AC-9.12)
+      raise PasswordRejected("the new password must differ from the current one")
+    try:
+      new_hash = await pool.hash(new)
+    except PasswordPolicyError as exc:
+      raise PasswordRejected(str(exc)) from None
+    await self.run_io(self._apply_change, principal, new_hash, source_ip)
+
+  def _current_account(self, account_id: str) -> Account:
+    self.ensure_audit()
+    account = self._refresh().get(account_id)
+    if account is None or account.status is not Status.ACTIVE:
+      raise Unauthenticated()
+    return account
+
+  def _apply_change(self, principal: Principal, new_hash: str, source_ip: str | None) -> None:
+    def append(account: Account) -> object:
+      return self.audit.append_locked(
+        make_entry(
+          event=Event.PASSWORD_CHANGED,
+          ts=self._wall_ms(),
+          outcome="success",
+          account_id=principal.account_id,
+          username=principal.username,
+          role=principal.role,
+          target_account_id=account.account_id,
+          source_ip=source_ip,
+          status=204,
+        )
+      )
+
+    self.audited_mutate(
+      lambda accounts: change_password(
+        accounts, principal.account_id, new_hash, now_ms=self._wall_ms()
+      ),
+      append,
+    )
+    self.sessions.drop_account(principal.account_id)  # in-memory effect AFTER the commit
+
+  def audited_mutate(
+    self,
+    fn: Callable[[tuple[Account, ...]], tuple[tuple[Account, ...], T]],
+    append: Callable[[T], object],
+  ) -> T:
+    """auth-io: an atomic state change with its audit entry (FR-15.7(a)), mapped to the
+    service errors; the cache is refreshed from the new file afterwards."""
+    try:
+      result = self.store.mutate(fn, append)
+    except LockTimeout:
+      raise StoreUnavailable(2) from None
+    except AuditFailed:
+      raise AuditUnavailable() from None
+    except StateUncertain:
+      self.mark_uncertain()
+      log.error("audit append and rollback both failed: account state uncertain")
+      raise AuditUnavailable() from None
+    except StoreProblem as exc:
+      self._degrade_store(exc.cause, str(exc))
+      raise StoreUnavailable(STORE_RETRY_AFTER) from None
+    self._accounts = None  # re-read (and re-key) on the next access
+    return result

@@ -25,3 +25,23 @@ class AuditUnavailable(AuthError):
   def __init__(self, message: str = "audit log unavailable") -> None:
     super().__init__(message)
     self.retry_after = 5
+
+
+class InvalidCredentials(AuthError):
+  """Any failed login (unknown user, wrong password, disabled, bad pattern): ONE answer, `401`."""
+
+
+class RateLimited(AuthError):
+  """The username or the source IP is locked out: `429 login_rate_limited` + `Retry-After`."""
+
+  def __init__(self, retry_after: int) -> None:
+    super().__init__("too many failed attempts")
+    self.retry_after = retry_after
+
+
+class InvalidCurrentPassword(AuthError):
+  """Change-password with a wrong current password: `403 invalid_current_password`."""
+
+
+class PasswordRejected(AuthError):
+  """The new password violates the policy or equals the current one: `422`."""
