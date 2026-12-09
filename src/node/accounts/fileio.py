@@ -262,6 +262,17 @@ def atomic_write(path: Path, data: bytes) -> None:
     raise DurabilityUnknown(exc.errno, "replaced, directory fsync failed", str(path)) from exc
 
 
+def read_bytes_nofollow(path: Path) -> bytes | None:
+  """Read a whole small store file (`accounts.json`, `sessions.json`) without following links;
+  None when it does not exist."""
+  try:
+    fd = _open_nofollow(Path(path), os.O_RDONLY)
+  except FileNotFoundError:
+    return None
+  with os.fdopen(fd, "rb") as handle:
+    return handle.read()
+
+
 def open_append_fd(path: Path) -> int:
   """Open `path` for appending (`O_APPEND | O_CREAT`, mode 0600 on creation); the caller closes."""
   return _open_nofollow(Path(path), os.O_WRONLY | os.O_APPEND | os.O_CREAT)
