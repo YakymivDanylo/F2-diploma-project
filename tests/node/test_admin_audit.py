@@ -3,9 +3,18 @@
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 import pytest
-from auth_helpers import Node, accounts_dir, add_account, audit_entries, bearer, password
+from auth_helpers import (
+  Node,
+  accounts_dir,
+  add_account,
+  audit_entries,
+  bearer,
+  password,
+  running_node,
+)
 
 ENTRY_KEYS = {
   "seq",
@@ -125,3 +134,24 @@ def test_failed_login_with_password_as_username_tc_ac_13_16(
   assert auth_node.login("Hunter2Hunter2!x y", password()).status_code == 401
   entries = auth_node.client.get("/admin/audit?event=login_failure", headers=operator).json()
   assert entries["entries"][0]["username"] is None
+
+
+def test_omitted_limit_defaults_to_50_tc_ac_13_18(
+  auth_node: Node, operator: dict[str, str]
+) -> None:
+  secret = add_account(auth_node.env, "reg1")
+  for _ in range(55):
+    assert auth_node.login("reg1", secret).status_code == 200
+  body = _audit(auth_node, operator).json()  # type: ignore[attr-defined]
+  assert body["total"] > 50 and len(body["entries"]) == 50
+
+
+def test_omitted_limit_is_capped_by_max_page_size_tc_ac_13_18(
+  node_env: Any, fast_hash: None
+) -> None:
+  with running_node(node_env.env, MAX_PAGE_SIZE="3") as node:
+    headers = bearer(node.token("op1", add_account(node.env, "op1", "operator")))
+    add_account(node.env, "reg1")
+    body = node.client.get("/admin/audit", headers=headers).json()
+    assert body["total"] >= 3 and len(body["entries"]) == 3
+    assert node.client.get("/admin/audit?limit=4", headers=headers).status_code == 422

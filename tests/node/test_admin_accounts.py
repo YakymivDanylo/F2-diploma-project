@@ -16,6 +16,7 @@ from auth_helpers import (
   fail_on,
   password,
   run_cli,
+  running_node,
 )
 
 from node.accounts.passwords import HashBusy
@@ -373,3 +374,17 @@ def test_audit_failure_on_protected_denial_keeps_403_tc_ac_23_6(
   assert response.status_code == 403
   issuer = bearer(auth_node.token("reg1", add_account(auth_node.env, "reg1")))
   assert auth_node.client.get("/admin/accounts", headers=issuer).status_code == 403
+
+
+def test_omitted_limit_is_capped_by_max_page_size_tc_ac_12_31(
+  node_env: Any, fast_hash: None
+) -> None:
+  with running_node(node_env.env, MAX_PAGE_SIZE="2") as node:
+    headers = bearer(node.token("op1", add_account(node.env, "op1", "operator")))
+    for name in ("reg1", "reg2"):
+      add_account(node.env, name)
+    body = node.client.get("/admin/accounts", headers=headers).json()
+    assert body["total"] == 3
+    assert [a["username"] for a in body["accounts"]] == ["op1", "reg1"]  # creation order
+    explicit = node.client.get("/admin/accounts?limit=3", headers=headers)
+    assert explicit.status_code == 422  # explicit values above the maximum are never clamped
