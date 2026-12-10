@@ -20,7 +20,7 @@
 
 ## Пояснювальна записка
 
-- Зведений моноліт Розділів 1–2: [docs/export/F2_Diploma_Chapters_1-2_Yakymiv.docx](docs/export/F2_Diploma_Chapters_1-2_Yakymiv.docx); Google Docs — посилання буде додано після завантаження.
+- Зведений моноліт Розділів 1–2: [docs/export/F2_Diploma_Chapters_1-2_Yakymiv.docx](docs/export/F2_Diploma_Chapters_1-2_Yakymiv.docx); Google Docs: [F2_Diploma_Chapters_1-2_Yakymiv](https://docs.google.com/document/d/1I_uXXkEFQvE7Gs4UVkPDC1kEI38rBRx7siRE9ElZsNY/edit?usp=sharing).
 - Розділ 2 у Markdown: [docs/2_design.md](docs/2_design.md); навігація — [docs/README.md](docs/README.md).
 
 ## Технологічний стек
