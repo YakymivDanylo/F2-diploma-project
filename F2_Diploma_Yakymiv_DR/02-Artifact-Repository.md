@@ -7,7 +7,7 @@
 - [ ] Вступ / актуальність
 - [ ] Огляд існуючих рішень (Blockcerts та ін.)
 - [ ] Розділ 1 — аналіз предметної області
-- [ ] Розділ 2 — архітектура та проєктування
+- [x] Розділ 2 — архітектура та проєктування (ЛР №5–7: [[../docs/2_design]]; моноліт Розділів 1–2 — `docs/export/F2_Diploma_Chapters_1-2_Yakymiv.docx`, [Google Docs](https://docs.google.com/document/d/1I_uXXkEFQvE7Gs4UVkPDC1kEI38rBRx7siRE9ElZsNY/edit?usp=sharing); Docs Quality Gate — `.github/workflows/docs-linter.yml`, успішний запуск: https://github.com/YakymivDanylo/F2-diploma-project/actions/runs/47811070804)
 - [ ] Розділ 3 — реалізація
 - [ ] Розділ 4 — дослідження консенсус-алгоритмів
 - [ ] Розділ 5 — тестування на атаки

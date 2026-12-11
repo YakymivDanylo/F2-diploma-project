@@ -5,7 +5,7 @@
 This document covers the in-process blockchain library: document records, block structure, Merkle trees, hash-chain validation, digital signatures, tamper detection, and persistence (PRD Epic 2).
 
 > Updated 2026-10-20 (v1.4 implementation-alignment pass): Aligned with the committed Epic 2 code and use cases v1.4. Section 4: the per-block check order is hash, link, difficulty (PoW only), merkle, signature, structural, quorum (PBFT only), so precedence-dependent expectations changed (an unmined block with a bad signature reports `"difficulty"`; TC-4.19 middle-block tamper reports `"signature"` at the middle block); thresholds now use `ValidatorSet.quorum = floor((n+f)/2)+1` (= `2f+1` for `n = 3f+1`) instead of a hard-coded `2f+1`; PBFT commit votes are domain-separated `{node_id, signature}` entries; new rows TC-4.29 to TC-4.42 (exactly-one consensus parameter, fail-closed on missing parameter, PoW difficulty range, proposer-signature replay, member/key-once voting, oversize commit lists, `ValidatorSet` construction, check precedence, retired members). Section 7: expectations aligned with the tamper suite's scenario/layer/`failure_type` table (TC-7.1 `"merkle"`, TC-7.2 `"hash"`, TC-7.4 `"link"`, TC-7.5 `"hash"`, TC-7.6 split into `"signature"` at the middle block / `"link"` at the next block when the node key is compromised, TC-7.7 `"signature"` exclusively); new rows TC-7.11 to TC-7.13 (PBFT quorum tamper, untouched-chain control). Section 8: TC-8.3 now covers the explicit-initialization (`allow_fresh`) path; TC-8.4, 8.5, 8.7, 8.8 tightened; new rows TC-8.11 to TC-8.22 (missing chain file fails closed, deleted file not reset to genesis, strict decoding, SQLite schema check, atomic save, symlink/non-regular file, write errors, encrypted PEM, lock, rollback limitation).
-
+>
 > Updated 2026-11-20 (hardening pass, as built): the per-block check order in section 4 is now well-formedness, hash, link, difficulty (PoW) / quorum (PBFT), merkle, signature, structural (index, timestamp, duplicates), so TC-4.41 and the PBFT expectations changed (a PBFT block without a commit quorum reports `"quorum"` before Merkle and signatures); new rows TC-2.14 and TC-4.43 to TC-4.46 (`MAX_BLOCK_RECORDS = 500`, record field shapes are `"structural"`, more than `n` keys in force fails the quorum, `FailureType` node-layer values) and TC-8.23 to TC-8.26 (key-file mode and symlink refusal, issuer/node key must differ, directory fsync); TC-8.9 and TC-9.3 now state the enforced behaviour. Totals: 137 existing rows + 9 new rows = 146 test cases in this file.
 
 Every UC scenario in `blockchain_core_use_cases.md` (v1.4) is mapped below. Given this thesis's central contribution, extra weight is given to: canonical serialization correctness (FR-4), Merkle domain separation / no duplicate-leaf collision (FR-5), genesis determinism across independently-started nodes (FR-1), `proposer_signature` covering block-level fields (catches tip-block tampering, not just record-level tampering — M-1), the time-aware key resolver (`resolve_node_key`/`resolve_issuer_key` with rotation via `retired_at`), duplicate-hash rejection scope (finalized blocks AND pending batch/mempool), PoW difficulty-target verification, PBFT `commit_signatures` quorum verification (proposal-time and chain-sync-time), and correctness of every `failure_type` value.
@@ -15,7 +15,7 @@ Every UC scenario in `blockchain_core_use_cases.md` (v1.4) is mapped below. Give
 ## 1. Create and Sign a Document Record (UC-1)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-1.1 | UC-1 | Sign a well-formed `{document_hash, issuer_id, issued_at, metadata}` with a valid `IssuerKeyPair` | Returns a `DocumentRecord` with a `signature` field that verifies successfully against the `IssuerKeyPair` public key (UC-6) |
 | TC-1.2 | UC-1-A | Supply raw document bytes instead of a pre-computed hash | System computes SHA-256 internally, then proceeds identically to TC-1.1 |
 | TC-1.3 | UC-1-B | Supply an optional `ipfs_cid` value | Record stores the `ipfs_cid`; omitting it defaults to null/absent, never required |
@@ -32,7 +32,7 @@ Every UC scenario in `blockchain_core_use_cases.md` (v1.4) is mapped below. Give
 ## 2. Build a Block from a Batch of Document Records — Merkle Construction (UC-2)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-2.1 | UC-2 | Build a block from a batch of N ≥ 2 valid signed records | Returns a candidate `Block` with hashed preimage (`index`, `timestamp`, `previous_hash`, `merkle_root`, `proposer_id`, `algorithm`, `sealed_consensus`) populated, `document_records` stored separately (not part of the preimage bytes), and `block_hash` computed over the preimage only |
 | TC-2.2 | UC-2 step 3 | Compute a leaf hash for a document record | Leaf hash equals `H(0x00 \|\| canonical_bytes(record))` exactly (RFC 6962-style leaf domain separation) |
 | TC-2.3 | UC-2 step 4 | Compute an internal Merkle node from two child hashes | Internal hash equals `H(0x01 \|\| left_hash \|\| right_hash)` exactly (domain-separated internal-node hashing) |
@@ -53,7 +53,7 @@ Every UC scenario in `blockchain_core_use_cases.md` (v1.4) is mapped below. Give
 ## 3. Append Block to Chain — Hash-Chain Linking (UC-3)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-3.1 | UC-3 | Append a valid candidate block whose `previous_hash` matches the current tip and whose `index` is `tip.index + 1` | Chain length increases by one; new block becomes the tip; persistence is triggered |
 | TC-3.2 | UC-3-A | Construct the genesis block with no configuration beyond the shared constants | `index = 0`, `timestamp = GENESIS_TIMESTAMP_MS`, `previous_hash = "0"*64`, `merkle_root = GENESIS_MERKLE_ROOT`, `algorithm = "genesis"` (never `"pow"`/`"pbft"`), `sealed_consensus = {}`, `proposer_id = null`, `proposer_signature = null` |
 | TC-3.3 | UC-3-E1 | Attempt to append a candidate whose `previous_hash` no longer matches the current tip (e.g., another block appended concurrently) | Append is rejected; caller must rebuild the candidate against the new tip |
@@ -68,7 +68,7 @@ Every UC scenario in `blockchain_core_use_cases.md` (v1.4) is mapped below. Give
 ## 4. Validate Chain Integrity (UC-4)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-4.1 | UC-4 primary | Validate a fully correct PoW chain of several blocks with a matching injected `expected_difficulty` and node/issuer resolver | Result is `{valid: true, first_invalid_index: null, failure_type: null}` |
 | TC-4.2 | UC-4 primary | Validate a fully correct PBFT chain of several blocks with a matching injected `ValidatorSet` | Result is `{valid: true, first_invalid_index: null, failure_type: null}` |
 | TC-4.3 | UC-4 step e (time-aware resolver) | Validate blocks proposed before and after a `NodeKeyPair` rotation, injecting a resolver whose `resolve_node_key(node_id, at_timestamp)` returns the OLD key for timestamps at/before rotation and the NEW key after | Both pre- and post-rotation blocks validate successfully against their respective resolver-returned keys |
@@ -122,7 +122,7 @@ Every UC scenario in `blockchain_core_use_cases.md` (v1.4) is mapped below. Give
 ## 5. Generate and Verify a Merkle Inclusion Proof (UC-5)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-5.1 | UC-5 | Generate a proof for a document hash present in an N-document block (N ≥ 2), then verify it against the block's stored `merkle_root` | Proof verifies as valid |
 | TC-5.2 | UC-5-A | Verify a previously generated proof using only the leaf hash, proof path, and claimed `merkle_root` (no full block object available) | Verification succeeds identically to TC-5.1, without requiring the original block |
 | TC-5.3 | UC-5-E1 | Request a proof for a document hash that is not among the block's records | Fails with a clear "not found" result — no crash, no false proof produced |
@@ -137,7 +137,7 @@ Every UC scenario in `blockchain_core_use_cases.md` (v1.4) is mapped below. Give
 ## 6. Verify a Document Record's Signature (UC-6)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-6.1 | UC-6 | Verify a correctly signed `DocumentRecord` against the matching `IssuerKeyPair` public key | Returns `valid` |
 | TC-6.2 | UC-6-A | Verify signatures produced with an ECDSA P-256 key and, separately, with an RSA key, without the caller specifying the algorithm | The function auto-dispatches based on the supplied public key's type and verifies both correctly |
 | TC-6.3 | UC-6-E1 | Alter a single byte of an otherwise-valid signature | Verification fails (`invalid`) |
@@ -151,7 +151,7 @@ Every UC scenario in `blockchain_core_use_cases.md` (v1.4) is mapped below. Give
 ## 7. Detect Tampering — Composite Defense-in-Depth (UC-7)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-7.1 | UC-7 primary | Mutate a `DocumentRecord`'s metadata directly in persisted storage (JSON file and SQLite database), nothing recomputed, reload the chain with a NEW store instance, run validation | `valid = false`, no extendable chain; reported at the affected block's index with `failure_type = "merkle"` (detecting layer: Merkle root) |
 | TC-7.2 | UC-7 primary | Mutate a block-level preimage field (`timestamp`/`index`/`previous_hash`) directly in storage, no rehash, reload, run validation | Reported at the affected block's index with `failure_type = "hash"` (detecting layer: block hash over the preimage) |
 | TC-7.3 | UC-7 primary | For the same tampered document in TC-7.1, independently run Merkle-proof verification (UC-5) and `DocumentRecord` signature verification (UC-6) | Both independently report failure, demonstrating the dual-layer detection |
@@ -171,7 +171,7 @@ Every UC scenario in `blockchain_core_use_cases.md` (v1.4) is mapped below. Give
 ## 8. Persist and Reload Chain and Keys — Restart Durability (UC-8)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-8.1 | UC-8 primary | Save a chain, `IssuerKeyPair`, and `NodeKeyPair`, then restart the process and reload | Reloaded state is identical and verifiable (chain passes validation, keys sign/verify identically to before) |
 | TC-8.2 | UC-8-A | Repeat TC-8.1 against both a JSON backend and a SQLite backend (one store contract; same canonical per-block encoding, format `blockchain_core.chain` version 2) | Both backends produce byte-for-byte equivalent verifiable state after reload; restoring from either yields an identical chain |
 | TC-8.3 | UC-8-E1 (CHANGED v1.4) | Start a node with no prior chain-store file present, with EXPLICIT initialization (`allow_fresh=True`) — both backends, and via the full node-state restore | Chain starts as the single deterministic, shared genesis block (a fixed constant), not a crash or undefined state; the restore itself creates no file on disk; the returned chain can be extended |
@@ -204,7 +204,7 @@ Every UC scenario in `blockchain_core_use_cases.md` (v1.4) is mapped below. Give
 ## 9. Generate and Manage Key Pairs — IssuerKeyPair and NodeKeyPair (UC-9)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-9.1 | UC-9 primary | Generate a new `IssuerKeyPair` with the default algorithm (ECDSA P-256) | Key pair is generated, private key persisted to its dedicated store file, public key returned |
 | TC-9.2 | UC-9-A | Generate a key pair explicitly requesting RSA (≥2048-bit) | Key pair generated using RSA as requested |
 | TC-9.3 | UC-9-B | Generate a `NodeKeyPair` for the same node that already has an `IssuerKeyPair` | Persisted to a separate dedicated store file; public key exposed for `ValidatorSet`/`PeerInfo` use; never identical key material to the `IssuerKeyPair` (enforced at restore, TC-8.25) |
@@ -219,7 +219,7 @@ Every UC scenario in `blockchain_core_use_cases.md` (v1.4) is mapped below. Give
 ## 10. Canonical Serialization & Cross-Implementation Determinism (FR-4, cross-cutting)
 
 | # | Use Case | Test Case | Expected Result |
-|---|----------|-----------|-----------------|
+| --- | ---------- | ----------- | ----------------- |
 | TC-CS.1 | FR-4 (test vectors) | Run the fixed set of test vectors (input struct → expected canonical bytes → expected SHA-256 hash) through the canonical encoder | Every vector's canonical bytes and resulting hash match the documented expected values exactly |
 | TC-CS.2 | FR-4 (cross-implementation) | Canonicalize the same block preimage / `DocumentRecord` / Merkle leaf structure via two independent code paths (or two separate runs) | Byte-identical canonical serialization and identical SHA-256 hash in both cases |
 | TC-CS.3 | FR-4 (single shared utility) | Inspect every hashing/signing call site (block preimage, `DocumentRecord`, Merkle leaves) | All call sites use the single shared canonical-encoding utility; no parallel/duplicated encoding logic exists |
