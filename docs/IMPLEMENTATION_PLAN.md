@@ -821,13 +821,42 @@ Not a numbered slice: a cross-cutting pass over Epics 2–3 as built (Slices 2�
 
 ### Epic 3b acceptance criteria
 
-- [ ] Every PRD §3b acceptance box is ticked except the Epic 4 SPA box (owned by Slices 20–21); the Documentation box is ticked by D3b.
+- [x] Every PRD §3b acceptance box is ticked except the Epic 4 SPA box (owned by Slices 20–21); the Documentation box is ticked by D3b.
 - [ ] All 460 TC-AC rows are implemented as tests or manual checks; P0 and P1 are green on Windows (POSIX rows skipped) and in Linux CI/container (POSIX rows run); only `[BLOCKED-E6]` 4.19, 6.20, 16.3 are skipped, with a reason string.
-- [ ] The existing Epic 1–3 suite passes with the same or a higher test count; the cluster and restart tests use a per-node `ACCOUNTS_DIR` and `NodeContext.close()`.
-- [ ] `python -m mypy` is strict-clean for `blockchain_core` AND `node.accounts`; ruff check and format are clean.
-- [ ] `blockchain_core` is unchanged (`git diff --stat src/blockchain_core` empty for the epic); the AST layering test is green.
-- [ ] The 4-node compose demo (PBFT): accounts provisioned through `accounts-node2`, login, issue at `node2`, verify at `node3` without an account, audit visible only on `node2`.
-- [ ] The D3b grep sweep is clean and markdownlint is green.
+- [x] The existing Epic 1–3 suite passes with the same or a higher test count; the cluster and restart tests use a per-node `ACCOUNTS_DIR` and `NodeContext.close()`.
+- [x] `python -m mypy` is strict-clean for `blockchain_core` AND `node.accounts`; ruff check and format are clean.
+- [x] `blockchain_core` is unchanged (`git diff --stat src/blockchain_core` empty for the epic); the AST layering test is green.
+- [x] The 4-node compose demo (PBFT): accounts provisioned through `accounts-node2`, login, issue at `node2`, verify at `node3` without an account, audit visible only on `node2`.
+- [x] The D3b grep sweep is clean and markdownlint is green.
+
+**Status (2026-12-11, after PR #14 merged as 51b8d62):** 6 of 7 criteria met.
+
+- PRD §3b is ticked except the Epic 4 SPA box.
+- Full suite on Windows: 2213 passed, 65 skipped. Linux container (uid 10001): 1676 passed, 8 skipped.
+- ruff and mypy (strict) are clean.
+- `git diff --stat 8d07fdc~1 534d264 -- src/blockchain_core` is empty.
+- The compose demo was walked on 2026-12-09.
+- The grep sweep is clean and markdownlint reports 0 issues.
+
+**Open: the TC-AC criterion.** The QA file has 462 rows. A traceability audit on 2026-12-11 read the test bodies of the 186 rows not referenced by ID and closed the P0 part on branch `fix/epic3b-tc-traceability`:
+
+- Step 1: 61 existing tests now name the 59 TC-AC rows they already covered (docstring `Traceability: TC-AC-…`).
+- Step 2: new tests for every P0 gap and every partially covered P0 row. Files: `test_auth_ledger_separation.py` (no staff identity on the ledger; sessions and node credentials do not mix), `test_auth_proxy_headers_uvi.py` (real uvicorn: forged proxy headers, no secret in server logs), `test_auth_secret_scan.py`, `test_auth_route_matrix.py`, `test_auth_concurrency.py`, `test_accounts_audit_canonical.py`, plus 21.6 in `test_compose_smoke.py`.
+- Step 3: `[BLOCKED-E6]` skips with a reason for 4.19, 6.20 and 16.3 (`test_auth_blocked_epic6.py`, with the interim static check of 4.19/16.3); the README now states the `WS /ws/blocks` proxy-header caveat (15.15).
+
+After the three steps 380 of 462 rows are referenced by a test or a skip (287 before the audit by the same list-aware count). Manual checks done: 15.4, 15.15, 19.4, 21.1, 21.4 (compose review: a new `accounts-nodeN` service needs no cross-node coordination), 21.11, 26.7. The criterion stays open until the follow-ups below are done.
+
+**Follow-up A — P1 rows without a dedicated test (42).** Each needs a new test or an extra assertion in the test that covers it partly:
+
+- CLI and accounts: 1.2 (pty prompt does not echo) [POSIX], 2.1 (subprocess `create` of an issuer audited as `account_created`), 2.9 (`disable` then `reset-password`), 2.24 (CLI reset does not lift an in-memory lockout, L10), 2.25 (concurrent CLI `disable` and `reset-password`), 21.12 (static scan: fixture passwords come from `secrets`), 21.13 (node boot concurrent with a CLI `create`), 24.3 (CLI replaces `accounts.json` 200 times while the node reads) [WIN].
+- Audit log: 3.5 (`audit-verify` during live appends), 3.6 (verify exit 0 after a legitimate repair), 3.11 (malformed line variants named at their line), 3.12 (a full rewrite with recomputed hashes passes: pins L6/L1), 13.14 (100k-entry log read with bounded memory), 22.9 (`audit-repair` with insecure permissions) [POSIX], 22.15 (`GET /admin/audit?event=audit_tail_repaired`).
+- Login and sessions: 1.25 (NFC vs NFD password), 5.26 (12-space and 128 non-BMP passwords at login), 5.30 (`X-Forwarded-For` over TestClient), 7.2 (purge of expired sessions at login), 7.21 (monotonic expiry under 50 concurrent requests), 7.22 (two simultaneous logins at `MAX-1`), 9.16 (escaped non-BMP change-password body near the 4 KiB cap), 12.27 (one hash cap shared by all four hashing endpoints), 17.7 (hasher fault: no body or sentinel in response or traceback).
+- Issuance: 9.15 and 10.18 (password change or disable while an issuance is paused after authentication), 10.6 (node1's account and token rejected at node2) [PBFT4], 10.19 (Argon2id never runs on the issuance path), 11.19 (client disconnect still records `issue_result`), 11.20 (`source_ip` with `X-Forwarded-For` and a new `request_id` per retry), 16.4 (no account data in WS/PBFT frames), 16.8 (two issuers, same hash: 409 and both audited), 16.9 (no account data in block log lines).
+- Transport and degradation: 4.20 and 20.6 (read-only accounts volume) [POSIX], 15.11 (golden public responses, no `Cache-Control` outside `/auth` and `/admin`), 15.13 (static scan: no test issues without a session), 18.9 (`MAX_PAGE_SIZE=20` governs `/admin/*`), 19.7 (`PUT`/`DELETE`/`PATCH` are 405 on every new path), 19.9 (`no-store` on every status under the prefixes), 20.3 (one ERROR per degradation cause, not per request), 20.11 (disk-full fault: login and issuance 503, reads unaffected).
+
+**Follow-up B — P2 rows without a dedicated test (20):** 1.7, 2.11, 2.21, 3.20, 5.28 [POSIX], 5.35, 7.19 (pins L8), 8.4, 10.20 (p95 benchmark), 11.17, 11.21, 13.15, 16.5, 16.6, 17.10, 18.7, 22.17 [WIN], 23.7, 25.6, 26.8 (static scan: POSIX-only tests carry `skipif`). Most are one-assertion additions; 10.20 and 11.17 belong to the NFR-P2 benchmark run.
+
+**Follow-up C — compose E2E not run yet (12).** P0: 15.7 (node3 degraded while PBFT keeps finalizing). P1: 10.4 and 15.5 (PoW issuance at node2), 15.6 (accounts are not replicated), 20.10 (node1 store removed), 21.5 (`accounts-node3` subcommands act on node3's volume only), 21.8 [POSIX], 21.9 (`-T` with and without `--password-stdin`), 21.10 (accounts created after the nodes started). P2: 21.3, 21.7, 22.5. Run them in an isolated compose project (`-p diploma-tc`) and tear it down with `down -v`; 21.6's live image-layer scan needs the image built. 15.14 stays blocked by Epic 5 (attacker image).
 
 ---
 
