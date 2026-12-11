@@ -1,6 +1,8 @@
 # Test Cases: Web Interface (Epic 4)
 
 > Based on [PRD](../PRD.md) and [Use Cases](../use-cases/web_interface_use_cases.md)
+>
+> Updated 2026-12-09 (Epic 3b as built, PRD v2.4; pending the Epic 4 bootstrap): `POST /documents` now requires `Authorization: Bearer <token>` of an ACTIVE `issuer` session of the selected node, so the Issue page (UC-1, UC-2) logs in first (`POST /auth/login`) and handles `401` (back to login), `403 forbidden` / `403 password_change_required` and `429 login_rate_limited` as specified by PRD Epic 4 FR-8. The token is kept in memory and mirrored in `sessionStorage` (never `localStorage`, a cookie or a URL); statements below that the Issue page keeps no client-side state beyond in-page UI state are superseded by FR-8. The Verify and Chain pages stay account-free. The login, change-password and logout scenarios are written when Epic 4 is bootstrapped; nothing here is renumbered.
 
 This document covers the React single-page application: the Issue page, the Verify page, and the Chain Visualization page (PRD Epic 4). Every UC scenario in `web_interface_use_cases.md` (v1.3) is mapped below. Given this thesis's central contribution, extra weight is given to: the unsigned `{hash, metadata}` submission contract with node-side signing (the browser never handles the private key), correct `409` duplicate handling in the UI, clearly distinguishing "not found" (404) vs. "found but tampered/invalid" vs. "valid" in the verify flow, and the chain visualization sourcing validity strictly from `GET /node/info`'s cache.
 

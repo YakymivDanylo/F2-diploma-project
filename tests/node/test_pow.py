@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
+from auth_helpers import authorize
 from chain_factory import _record, pow_block
 from fastapi.testclient import TestClient
 from node_helpers import NodeEnv
@@ -34,7 +35,7 @@ def _env(node_env: NodeEnv, difficulty: int = 1, mode: str = "pow") -> dict[str,
 def _serve(env: dict[str, str]) -> Iterator[tuple[TestClient, NodeContext]]:
   app = create_app(load_config(env))
   with TestClient(app) as client:
-    yield client, app.state.context
+    yield authorize(client), app.state.context
 
 
 def _wait(condition: Callable[[], bool], timeout: float = 10.0) -> None:
@@ -106,7 +107,7 @@ def _run(node_env: NodeEnv, scenario: Callable[[NodeContext, PowEngine], Any], *
       return await scenario(context, engine)
     finally:
       await engine.stop()
-      context.store.close()
+      context.close()
 
   return asyncio.run(go())
 
@@ -255,7 +256,11 @@ def test_engine_rejects_nonsense_options(node_env: NodeEnv, boot) -> None:
     PowEngine(context, attempts_per_poll=0)
   with pytest.raises(ValueError):
     PowEngine(context, max_batch=0)
-  other = {**_env(node_env, mode="pbft"), "CHAIN_PATH": str(node_env.root / "other.json")}
+  other = {
+    **_env(node_env, mode="pbft"),
+    "CHAIN_PATH": str(node_env.root / "other.json"),
+    "ACCOUNTS_DIR": str(node_env.root / "accounts-other"),  # node.lock is per directory
+  }
   pbft = boot(other)
   with pytest.raises(ValueError):
     PowEngine(pbft)

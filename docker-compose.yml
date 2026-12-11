@@ -12,6 +12,10 @@
 # read straight from the mount.) The chain file and its .pbft-state.json share one named volume.
 #
 # Nodes never wait for each other (no depends_on): a crash-looping node must not hang the rest.
+#
+# Accounts (Epic 3b): each node keeps its OWN accounts store in its own volume (/data/accounts).
+# After `init`, create the first operator of node N (password read from stdin, never argv):
+#   docker compose --profile accounts run --rm -T accounts-nodeN create --role operator --username op1 --password-stdin
 
 name: diploma
 
@@ -51,6 +55,23 @@ x-node: &node
     timeout: 8s
     retries: 12
     start_period: 30s
+
+# Offline account administration (`python -m node.accounts`) for ONE node: mounts only that
+# node's volume, has no network, runs as uid 10001 like the node. Run after `init` (which hands
+# /data to uid 10001).
+x-accounts: &accounts
+  image: diploma-node:latest
+  profiles: [accounts]
+  restart: "no"
+  network_mode: none
+  security_opt:
+    - no-new-privileges:true
+  cap_drop: [ALL]
+  cap_add: [SETUID, SETGID]
+  environment:
+    ACCOUNTS_DIR: /data/accounts
+  entrypoint:
+    [setpriv, --reuid=10001, --regid=10001, --clear-groups, --inh-caps=-all, python, -m, node.accounts]
 
 services:
   node1:
@@ -115,6 +136,26 @@ services:
       - ./data/keys/node4:/run/keys-src:ro
       - ./config/validators.json:/app/config/validators.json:ro
       - ./config/issuers.json:/app/config/issuers.json:ro
+      - node4-data:/data
+
+  accounts-node1:
+    <<: *accounts
+    volumes:
+      - node1-data:/data
+
+  accounts-node2:
+    <<: *accounts
+    volumes:
+      - node2-data:/data
+
+  accounts-node3:
+    <<: *accounts
+    volumes:
+      - node3-data:/data
+
+  accounts-node4:
+    <<: *accounts
+    volumes:
       - node4-data:/data
 
   # One-shot, first start only: writes genesis into every node volume, then exits. It refuses to

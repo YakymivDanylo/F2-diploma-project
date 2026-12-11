@@ -210,6 +210,8 @@ class Cluster:
         "NODE_PORT": str(9000 + position),
         "NODE_KEY_PATH": str(key_path),
         "CHAIN_PATH": str(self.chain_file(node_id)),
+        # the chain files share one directory: each node needs its own accounts dir (node.lock)
+        "ACCOUNTS_DIR": str(self.dir / f"accounts-{node_id}"),
         "CONSENSUS_MODE": self.mode,
       }
       if self.mode == "pow":

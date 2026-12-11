@@ -47,7 +47,7 @@ def boot_at() -> Iterator[Callable[[dict[str, str], FixedClock], NodeContext]]:
 
   yield _boot
   for context in contexts:
-    context.store.close()
+    context.close()
 
 
 class SteppingClock:
@@ -80,7 +80,7 @@ def _mine(node_env: NodeEnv, scenario, **options: Any) -> Any:
       return await scenario(context, engine)
     finally:
       await engine.stop()
-      context.store.close()
+      context.close()
 
   return asyncio.run(go())
 

@@ -240,7 +240,7 @@ def test_reset_flag_reaches_the_engine_through_create_app(
   try:
     assert app.state.context.validity_cache.byzantine_events == EVENTS  # default: restored
   finally:
-    app.state.context.store.close()
+    app.state.context.close()
   assert f"BYZANTINE_RESET_ON_BOOT={TOKEN}" in caplog.text  # the boot names the token
   caplog.clear()
   with caplog.at_level(logging.WARNING, logger="node.pbft"):
@@ -248,7 +248,7 @@ def test_reset_flag_reaches_the_engine_through_create_app(
   try:
     assert stale.state.context.validity_cache.byzantine_events == EVENTS
   finally:
-    stale.state.context.store.close()
+    stale.state.context.close()
   assert "REFUSED" in caplog.text
   with caplog.at_level(logging.WARNING, logger="node.pbft"):
     app = create_app(load_config({**env, "BYZANTINE_RESET_ON_BOOT": TOKEN}))
@@ -256,7 +256,7 @@ def test_reset_flag_reaches_the_engine_through_create_app(
     assert app.state.context.validity_cache.byzantine_events == []
     assert app.state.context.validity_cache.snapshot.quorum_status == QUORUM_HEALTHY
   finally:
-    app.state.context.store.close()
+    app.state.context.close()
   assert json.loads(_state_path(node_env).read_text())["byzantine_events"] == []
   assert "operator reset of the Byzantine status" in caplog.text
 
@@ -292,7 +292,7 @@ def test_allow_missing_state_warns_on_boot_through_create_app(
 ) -> None:
   with caplog.at_level(logging.WARNING, logger="node.pbft"):
     app = create_app(load_config({**node_env.env, "PBFT_ALLOW_MISSING_STATE": "1"}))
-  app.state.context.store.close()
+  app.state.context.close()
   assert "PBFT_ALLOW_MISSING_STATE is set" in caplog.text
 
 

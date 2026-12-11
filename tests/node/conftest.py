@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
+from auth_helpers import auth_node, fast_hash, wall  # noqa: F401 - Epic 3b fixtures
 from node_helpers import NodeEnv, pem_of
 
 from blockchain_core import generate_issuer_keypair, generate_node_keypair, save_key_pair
@@ -73,4 +74,12 @@ def boot() -> Iterator[Callable[[dict[str, str]], NodeContext]]:
 
   yield _boot
   for context in contexts:
-    context.store.close()
+    context.close()
+
+
+@pytest.fixture(autouse=True)
+def _cheap_node_hasher(fast_hash: None) -> None:  # noqa: F811 - the imported fixture
+  """Every node booted by a test hashes with cheap Argon2id parameters (logins of the
+  migrated pre-Epic-3b tests stay fast); `[REAL-HASH]` tests patch the production hasher back
+  in explicitly (`test_auth_uvicorn.py`), and `make_hasher()` itself is pinned by
+  `test_accounts_passwords.py`."""

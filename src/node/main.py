@@ -16,11 +16,14 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from blockchain_core import Block, public_key_from_pem
 from blockchain_core.keys import PublicKey
+from node.accounts import Principal
+from node.api.admin import router as admin_router
+from node.api.auth import router as auth_router
 from node.api.chain import router as chain_router
 from node.api.documents import router as documents_router
 from node.api.metrics import router as metrics_router
@@ -28,7 +31,15 @@ from node.api.node_info import router as node_info_router
 from node.api.peers import PeerOut, gossip_accept, own_entry, validator_key_now
 from node.api.peers import now_ms as wall_ms
 from node.api.peers import router as peers_router
-from node.body_limit import DEFAULT_BODY_LIMIT, PEER_REGISTER_BODY_LIMIT, BodyLimitMiddleware
+from node.api.security import source_ip
+from node.body_limit import (
+  AUTH_BODY_LIMIT,
+  AUTH_PREFIXES,
+  DEFAULT_BODY_LIMIT,
+  PEER_REGISTER_BODY_LIMIT,
+  BodyLimitMiddleware,
+  NoStoreMiddleware,
+)
 from node.config import NodeConfig, load_config
 from node.consensus.base import ConsensusEngine
 from node.consensus.pbft.engine import PbftEngine
@@ -233,7 +244,7 @@ def create_app(
         reset_byzantine_events=config.byzantine_reset_on_boot,
       )
     except Exception:
-      context.store.close()  # the boot failed: release the chain store lock
+      context.close()  # the boot failed: release node.lock and the chain store lock
       raise
     engine = pbft_engine
 
@@ -353,10 +364,16 @@ def create_app(
         await asyncio.gather(task, return_exceptions=True)
       if own_fetcher is not None:
         own_fetcher.close()
-      context.store.close()
+      context.close()  # after every background task: accounts (node.lock), then the store
 
   app = FastAPI(title="Document verification node", lifespan=lifespan)
   app.state.context = context
+  app.state.authenticator = context.accounts  # used by node.api.security (Epic 3b)
+
+  async def on_denied(request: Request, principal: Principal, code: str) -> None:
+    await context.accounts.audit_denied(principal, code, source_ip(request))
+
+  app.state.on_denied = on_denied  # `authz_denied` entries (FR-15)
   app.state.engine = engine
   app.state.manager = manager
   app.state.receiver = receiver
@@ -370,6 +387,8 @@ def create_app(
   app.include_router(chain_router)
   app.include_router(documents_router)
   app.include_router(metrics_router)
+  app.include_router(auth_router)
+  app.include_router(admin_router)
   app.include_router(ws_blocks_router)
   # Every request body is capped (DEFAULT_BODY_LIMIT unless listed). JSON escapes can inflate
   # metadata up to ~3x its canonical size; 4x plus slack is safe for /documents.
@@ -380,12 +399,15 @@ def create_app(
       "/peers/register": PEER_REGISTER_BODY_LIMIT,
     },
     default=DEFAULT_BODY_LIMIT,
+    prefix_limits={prefix: AUTH_BODY_LIMIT for prefix in AUTH_PREFIXES},
   )
+  # Added after (= outside) the body limit, so a 413 under /auth/ or /admin/ is no-store too.
+  app.add_middleware(NoStoreMiddleware, prefixes=AUTH_PREFIXES)
   app.add_middleware(
     CORSMiddleware,
     allow_origins=list(config.cors_origins),
     allow_methods=["GET", "POST"],
-    allow_headers=["*"],
+    allow_headers=["Authorization", "Content-Type"],  # no credentials: Bearer header only
   )
   return app
 

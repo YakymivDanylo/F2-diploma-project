@@ -16,6 +16,7 @@ from typing import Any
 
 import httpx
 import pytest
+from auth_helpers import issuer_headers_async
 from chain_factory import pbft_chain, pow_chain, save_chain
 from fastapi import FastAPI
 from network_helpers import LoopbackNetwork, fast_sleep, until
@@ -64,12 +65,17 @@ def _app(
 
 
 def _client(app: FastAPI) -> httpx.AsyncClient:
-  return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://node1")
+  client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://node1")
+  client.node_app = app  # type: ignore[attr-defined]  # whose issuer token `_submit` sends
+  return client
 
 
-def _submit(client: httpx.AsyncClient, seed: int) -> Any:
+async def _submit(client: httpx.AsyncClient, seed: int) -> Any:
   digest = sha256_hex(f"startup-{seed}".encode())
-  return client.post("/documents", json={"hash": digest, "metadata": {"seed": seed}})
+  headers = await issuer_headers_async(client.node_app)  # type: ignore[attr-defined]
+  return await client.post(
+    "/documents", json={"hash": digest, "metadata": {"seed": seed}}, headers=headers
+  )
 
 
 async def _info(client: httpx.AsyncClient) -> dict[str, Any]:
@@ -189,7 +195,7 @@ def test_tampered_persisted_chain_is_replaced_from_a_peer_before_serving(
     try:  # a restart finds a valid chain
       assert context.state.restored.valid and len(context.current_blocks()) == 7
     finally:
-      context.store.close()
+      context.close()
 
   run(go())
 
@@ -265,7 +271,7 @@ def test_init_chain_is_ignored_when_a_chain_is_persisted(node_env: NodeEnv, boot
       async with _client(app) as client:
         assert (await _info(client))["tip_index"] == 3
 
-  context.store.close()
+  context.close()
   run(go())
   assert Path(node_env.env["CHAIN_PATH"]).read_bytes() == before  # not re-initialised
 

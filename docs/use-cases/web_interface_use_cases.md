@@ -2,6 +2,8 @@
 
 > Based on [PRD](../PRD.md) — Epic 4: Web Interface (React)
 >
+> Updated 2026-12-09 (Epic 3b as built, PRD v2.4; pending the Epic 4 bootstrap): `POST /documents` now requires `Authorization: Bearer <token>` of an ACTIVE `issuer` session of the selected node, so the Issue page (UC-1, UC-2) logs in first (`POST /auth/login`) and handles `401` (back to login), `403 forbidden` / `403 password_change_required` and `429 login_rate_limited` as specified by PRD Epic 4 FR-8. The token is kept in memory and mirrored in `sessionStorage` (never `localStorage`, a cookie or a URL); statements below that the Issue page keeps no client-side state beyond in-page UI state are superseded by FR-8. The Verify and Chain pages stay account-free. The login, change-password and logout scenarios are written when Epic 4 is bootstrapped; nothing here is renumbered.
+>
 > Updated 2026-11-06 (review fixes): `GET /node/info` now also returns the node's own `issuer_id` and `issuer_name` (Epic 3 UC-12, decision D-B). Added UC-1-F (Issue page shows the institution label) and UC-8-A (node selector entries show the institution label). No existing IDs changed.
 >
 > Updated 2026-11-06 (approved multi-institution topology): UC-4 (Verify via file upload) and, through its shared result display, UC-5 now show the institution display name `issuer_name` next to `issuer_id` (Epic 3 UC-13); new UC-4-A2 covers verification at a different institution's node than the issuing one. The Issue page submits to the user's own institution node; the resulting record carries that node's issuer (no issuer selection in the UI). No UC IDs changed.

@@ -173,12 +173,12 @@ def _get(node: str, path: str) -> tuple[int, dict]:
     return exc.code, json.loads(exc.read() or b"{}")
 
 
-def _post(node: str, path: str, body: dict) -> tuple[int, dict]:
+def _post(node: str, path: str, body: dict, token: str | None = None) -> tuple[int, dict]:
+  headers = {"content-type": "application/json"}
+  if token is not None:
+    headers["authorization"] = f"Bearer {token}"
   request = urllib.request.Request(
-    _url(node, path),
-    data=json.dumps(body).encode(),
-    headers={"content-type": "application/json"},
-    method="POST",
+    _url(node, path), data=json.dumps(body).encode(), headers=headers, method="POST"
   )
   try:
     with urllib.request.urlopen(request, timeout=10) as response:
@@ -253,15 +253,41 @@ def test_live_institutions_are_distinct(network: dict[str, dict]) -> None:
   assert len({info["issuer_name"] for info in network.values()}) == 4
 
 
+def _issuer_token(node: str) -> str:
+  """Epic 3b: create a one-off issuer with the node's offline accounts CLI (the running
+  project's `accounts-<node>` service) and log in over HTTP."""
+  import secrets
+  import shutil
+  import subprocess
+
+  if shutil.which("docker") is None:
+    _unavailable("the docker CLI is needed to provision an issuer account")
+  username = f"smoke-{time.time_ns() % 10**12}"
+  secret = "smoke-" + secrets.token_urlsafe(18)
+  root = Path(__file__).resolve().parents[2]
+  created = subprocess.run(
+    ["docker", "compose", "--profile", "accounts", "run", "--rm", "-T", f"accounts-{node}",
+     "create", "--role", "issuer", "--username", username, "--password-stdin"],
+    cwd=root, input=secret + "\n", capture_output=True, text=True, timeout=180, check=False,
+  )  # fmt: skip
+  assert created.returncode == 0, created.stderr
+  status, session = _post(node, "/auth/login", {"username": username, "password": secret})
+  assert status == 200, session
+  token: str = session["token"]
+  return token
+
+
 def test_live_document_issued_at_b_is_verified_at_c_and_on_all_nodes(
   network: dict[str, dict],
 ) -> None:
   # CN-TC-MI.4 / MI.5, T6 scenario: node2 (institution B, not the view-0 primary) issues,
   # node3 (institution C) verifies and sees B as the issuer; every node converges.
+  token = _issuer_token("node2")
   digest = hashlib.sha256(f"smoke-{time.time_ns()}".encode()).hexdigest()
   deadline = time.monotonic() + CONVERGENCE_TIMEOUT_S
   while True:  # 503 (no primary yet / retry shortly) is the documented transient answer
-    status, ack = _post("node2", "/documents", {"hash": digest, "metadata": {"title": "Diploma"}})
+    body = {"hash": digest, "metadata": {"title": "Diploma"}}
+    status, ack = _post("node2", "/documents", body, token)
     if status != 503 or time.monotonic() > deadline:
       break
     time.sleep(1)
@@ -336,3 +362,77 @@ def test_example_registries_are_committed_and_load() -> None:
   assert (validators.n, validators.f) == (4, 1)
   assert len(issuers.entries) == 4
   assert "PRIVATE" not in (ROOT / "config" / "validators.example.json").read_text("utf-8")
+
+
+# --- Epic 3b: offline account administration, one service per node (TC-AC-21.2, 17.11) ---
+
+ACCOUNT_SERVICES = [f"accounts-{name}" for name in NODES]
+
+
+def _volumes(service: dict) -> list[str]:
+  return [str(v).split(":", 1)[0] for v in service.get("volumes", [])]
+
+
+def test_one_accounts_service_per_node_tc_ac_21_2(compose: dict) -> None:
+  services = compose["services"]
+  assert [name for name in services if name.startswith("accounts")] == ACCOUNT_SERVICES
+  assert "accounts" not in services  # no single service taking the node as an argument
+  shapes = []
+  for node in NODES:
+    service = services[f"accounts-{node}"]
+    assert service["profiles"] == ["accounts"]
+    assert service["network_mode"] == "none"
+    assert service["restart"] == "no"
+    assert _volumes(service) == [f"{node}-data"]
+    assert service["volumes"] == [f"{node}-data:/data"]
+    assert _env(service) == {"ACCOUNTS_DIR": "/data/accounts"}
+    assert service["entrypoint"][:5] == [
+      "setpriv",
+      "--reuid=10001",
+      "--regid=10001",
+      "--clear-groups",
+      "--inh-caps=-all",
+    ]
+    assert service["entrypoint"][5:] == ["python", "-m", "node.accounts"]
+    assert service["cap_drop"] == ["ALL"] and set(service["cap_add"]) == {"SETUID", "SETGID"}
+    assert "no-new-privileges:true" in service["security_opt"]
+    assert "ports" not in service and "networks" not in service
+    shapes.append({k: v for k, v in service.items() if k != "volumes"})
+  assert all(shape == shapes[0] for shape in shapes)  # one shared anchor
+
+
+def test_each_data_volume_is_shared_only_by_its_node_and_accounts_service(compose: dict) -> None:
+  for node in NODES:
+    users = sorted(
+      name
+      for name, service in compose["services"].items()
+      if name != "init" and f"{node}-data" in _volumes(service)
+    )
+    assert users == sorted([node, f"accounts-{node}"])
+
+
+def test_node_accounts_dir_defaults_into_its_own_volume(compose: dict) -> None:
+  for node in NODES:
+    env = _env(_svc(compose, node))
+    assert env["CHAIN_PATH"] == "/data/chain.json"  # accounts default: /data/accounts
+    assert "ACCOUNTS_DIR" not in env or env["ACCOUNTS_DIR"] == "/data/accounts"
+
+
+def test_no_password_or_token_literals_tc_ac_17_11() -> None:
+  import re
+
+  sources = [ROOT / "docker-compose.yml", ROOT / "README.md"]
+  sources += [p for p in (ROOT / "docker").iterdir() if p.is_file()]
+  sources += list((ROOT / "src").rglob("*.py"))
+  name = r"\b[A-Z_]*(PASSWORD|TOKEN|SECRET)[A-Z_]*"
+  argument = r"|--password(?!-stdin)[ =]\S+"
+  # config files: `ADMIN_PASSWORD=...` / `TOKEN: ...`; Python: a string literal bound to such a
+  # constant (a compiled pattern such as `_TOKEN = re.compile(...)` or a snake_case enum label
+  # such as `PASSWORD_CHANGED = "password_changed"` is not a credential)
+  in_config = re.compile(name + r"\s*[=:]\s*['\"]?[^\s'\"$]{4,}" + argument)
+  in_python = re.compile(name + r"\s*=\s*['\"](?![a-z_]+['\"])[^'\"]{4,}['\"]" + argument)
+  for path in sources:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    forbidden = in_python if path.suffix == ".py" else in_config
+    for match in forbidden.finditer(text):
+      raise AssertionError(f"{path.name}: possible credential literal {match.group(0)[:40]!r}")

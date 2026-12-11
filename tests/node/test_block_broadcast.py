@@ -426,6 +426,7 @@ def test_blocks_travel_over_real_websockets(node_env: NodeEnv) -> None:
       "NODE_ID": "node2",
       "NODE_KEY_PATH": str(key_path),
       "CHAIN_PATH": str(node_env.root / "real-b.json"),
+      "ACCOUNTS_DIR": str(node_env.root / "accounts-b"),  # node.lock is per directory
     }
 
     async def go() -> None:

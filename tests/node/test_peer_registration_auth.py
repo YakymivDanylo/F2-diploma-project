@@ -375,6 +375,7 @@ def test_h4_seed_registration_payload_from_main_is_accepted_by_the_seed(
     "NODE_PORT": "8002",
     "NODE_KEY_PATH": str(tmp_path / "keys" / "node2.pem"),
     "CHAIN_PATH": str(tmp_path / "chain2.json"),
+    "ACCOUNTS_DIR": str(tmp_path / "accounts2"),  # node.lock is per directory
     "SEED_PEERS": "node1.example:8001",
     "STARTUP_SYNC_TIMEOUT_S": "0",
     "CONSENSUS_MODE": "pow",

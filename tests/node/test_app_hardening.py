@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from auth_helpers import authorize
 from chain_factory import pbft_block, pbft_chain, save_chain
 from fastapi.testclient import TestClient
 from node_helpers import NodeEnv, issuer_entry, pem_of, write_issuers
@@ -38,7 +39,7 @@ def _pow(node_env: NodeEnv, **extra: str) -> dict[str, str]:
 def _serve(env: dict[str, str], **kwargs: Any) -> Iterator[tuple[TestClient, NodeContext]]:
   app = create_app(load_config(env), mine=False, **kwargs)
   with TestClient(app) as client:
-    yield client, app.state.context
+    yield authorize(client), app.state.context
 
 
 def _store_is_released(node_env: NodeEnv) -> bool:
@@ -165,7 +166,7 @@ def test_failed_startup_is_logged_and_the_node_stays_not_serving(
     while "startup failed" not in caplog.text and time.monotonic() < deadline:
       time.sleep(0.02)
     assert client.get("/node/info").json()["serving"] is False
-    response = client.post("/documents", json={"hash": H1, "metadata": {}})
+    response = authorize(client).post("/documents", json={"hash": H1, "metadata": {}})
     _assert_error(response, 503, "not_ready")
   failures = [r for r in caplog.records if "startup failed" in r.getMessage()]
   assert failures and failures[0].levelno == logging.ERROR
