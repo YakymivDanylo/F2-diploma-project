@@ -22,7 +22,7 @@
 
 ## Хмарний моноліт Розділів 1–2
 
-- Зведений документ Розділів 1–2: [export/F2_Diploma_Chapters_1-2_Yakymiv.docx](export/F2_Diploma_Chapters_1-2_Yakymiv.docx) (збирається з `1_analysis.md` і `2_design.md`); Google Docs: посилання буде додано після завантаження.
+- Зведений документ Розділів 1–2: [export/F2_Diploma_Chapters_1-2_Yakymiv.docx](export/F2_Diploma_Chapters_1-2_Yakymiv.docx) (збирається з `1_analysis.md` і `2_design.md`); Google Docs: [F2_Diploma_Chapters_1-2_Yakymiv](https://docs.google.com/document/d/1I_uXXkEFQvE7Gs4UVkPDC1kEI38rBRx7siRE9ElZsNY/edit?usp=sharing).
 - Якість Markdown у `docs/` перевіряє `markdownlint` у GitHub Actions ([docs-linter.yml](../.github/workflows/docs-linter.yml)) на кожен Pull Request.
 
 ### Хмарний документ Розділу 1
