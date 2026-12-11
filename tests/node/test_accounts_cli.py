@@ -182,6 +182,7 @@ def test_stdin_keeps_spaces_strips_only_the_newline_tc_ac_1_4(
 
 
 def test_require_password_change_flag_tc_ac_1_5(run: Callable[..., Run], tmp_path: Path) -> None:
+  """Traceability: TC-AC-2.10."""
   assert create(run, "reg1", "issuer", "--require-password-change").code == 0
   assert create(run, "reg2").code == 0
   flags = {a["username"]: a["must_change_password"] for a in accounts(tmp_path / "acc")}
@@ -238,6 +239,7 @@ def test_no_directory_source_is_a_usage_error_tc_ac_1_20(
 def test_bad_arguments_exit_2_without_echo_tc_ac_1_9_1_14_1_21_2_16_22_11(
   run: Callable[..., Run], tmp_path: Path, argv: list[str]
 ) -> None:
+  """Traceability: TC-AC-2.14."""
   result = run(*argv, stdin=(pw() + "\n").encode())
   assert result.code == 2
   assert SENTINEL not in result.text
@@ -608,6 +610,7 @@ def _rewrite_line(path: Path, line_no: int, change: Callable[[dict[str, Any]], N
 def test_verify_counts_and_names_the_head_tc_ac_3_1_3_3(
   run: Callable[..., Run], tmp_path: Path
 ) -> None:
+  """Traceability: TC-AC-13.6."""
   path = _log_of(run, tmp_path, 12)
   before = (digest(path), path.stat().st_mtime_ns)
   result = run("audit-verify")

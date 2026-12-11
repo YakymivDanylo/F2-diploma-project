@@ -188,6 +188,7 @@ def test_invalid_username_bucket_is_shared() -> None:
 
 
 def test_unknown_ip_key() -> None:
+  """Traceability: TC-AC-25.8."""
   assert ip_key(None) == UNKNOWN_IP_KEY == "<unknown>"
   assert ip_key("") == UNKNOWN_IP_KEY
   assert ip_key("10.1.2.3") == "10.1.2.3"

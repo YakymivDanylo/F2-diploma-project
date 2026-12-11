@@ -79,6 +79,7 @@ def _audited(log: list[object]):  # type: ignore[no-untyped-def]
 
 
 def test_missing_accounts_file_is_an_empty_store(tmp_path: Path) -> None:
+  """Traceability: TC-AC-4.4."""
   snap = _store(tmp_path).read()
   assert snap.accounts == () and snap.change_key is None
 
@@ -280,6 +281,7 @@ def test_double_failure_is_state_uncertain_d10(
 def test_write_failure_changes_nothing_and_skips_audit(
   tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+  """Traceability: TC-AC-23.11."""
   store = _store(tmp_path)
   store.mutate(_create("reg1"), lambda _: None)
   before = _sha(tmp_path / "accounts.json")
@@ -437,6 +439,7 @@ def test_session_file_round_trip(tmp_path: Path) -> None:
 
 
 def test_missing_session_file_is_empty(tmp_path: Path) -> None:
+  """Traceability: TC-AC-4.7."""
   assert _sessions(tmp_path).load() == []
 
 

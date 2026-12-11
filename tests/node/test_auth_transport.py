@@ -61,6 +61,7 @@ def test_cors_grants_exactly_authorization_and_content_type(client: TestClient, 
 
 @pytest.mark.parametrize("header", ["X-Custom", "X-Requested-With"])
 def test_cors_refuses_other_request_headers(client: TestClient, header: str) -> None:
+  """Traceability: TC-AC-15.12."""
   response = client.options(
     "/auth/login",
     headers={
@@ -74,6 +75,7 @@ def test_cors_refuses_other_request_headers(client: TestClient, header: str) -> 
 
 @pytest.mark.parametrize("method", ["PUT", "DELETE", "PATCH"])
 def test_cors_methods_are_get_and_post_only(client: TestClient, method: str) -> None:
+  """Traceability: TC-AC-12.29."""
   response = client.options(
     "/auth/login", headers={"Origin": ORIGIN, "Access-Control-Request-Method": method}
   )
@@ -111,6 +113,7 @@ def test_4096_bytes_reaches_the_router(client: TestClient, path: str) -> None:
 
 
 def test_documents_limit_is_unchanged(client: TestClient, node_env: NodeEnv) -> None:
+  """Traceability: TC-AC-10.7."""
   limit = 4 * load_config(node_env.env).max_metadata_bytes + 1024
   assert client.post("/documents", content=b"x" * (limit + 1)).status_code == 413
   assert limit > AUTH_BODY_LIMIT + 1

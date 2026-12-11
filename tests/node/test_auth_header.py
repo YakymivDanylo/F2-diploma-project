@@ -72,6 +72,7 @@ def _auth(value: str) -> dict[str, str]:
 
 @pytest.mark.parametrize("scheme", ["Bearer", "bearer", "BEARER", "bEaReR"])
 def test_scheme_is_case_insensitive(app, scheme: str) -> None:  # type: ignore[no-untyped-def]
+  """Traceability: TC-AC-7.16."""
   client, stub, _ = app
   assert client.post("/issue", headers=_auth(f"{scheme} {TOKEN}")).status_code == 200
   assert stub.tokens == [TOKEN]
@@ -96,6 +97,7 @@ def test_scheme_is_case_insensitive(app, scheme: str) -> None:  # type: ignore[n
   ],
 )
 def test_malformed_header_is_one_identical_401(app, value: str) -> None:  # type: ignore[no-untyped-def]
+  """Traceability: TC-AC-7.16."""
   client, stub, _ = app
   bad = client.post("/issue", headers=_auth(value))
   missing = client.post("/issue")
@@ -135,6 +137,7 @@ def test_token_in_query_or_body_is_ignored(app) -> None:  # type: ignore[no-unty
 def test_domain_errors_map_exactly(  # type: ignore[no-untyped-def]
   app, error: Exception, status: int, code: str, retry_after: str | None
 ) -> None:
+  """Traceability: TC-AC-26.4."""
   client, stub, _ = app
   stub.raise_ = error
   response = client.post("/issue", headers=_auth(f"Bearer {TOKEN}"))
@@ -152,6 +155,7 @@ def test_wrong_role_is_403_forbidden_and_hooked(app) -> None:  # type: ignore[no
 
 
 def test_pending_password_change_is_403_except_where_allowed(app) -> None:  # type: ignore[no-untyped-def]
+  """Traceability: TC-AC-9.1."""
   client, stub, denied = app
   stub.principal = Principal("acc-1", "reg1", Role.ISSUER, True, "s")
   response = client.post("/issue", headers=_auth(f"Bearer {TOKEN}"))
@@ -177,6 +181,8 @@ def test_no_authenticator_wired_fails_closed() -> None:
 
 
 def test_parse_bearer_and_source_ip_on_raw_scopes() -> None:
+  """Traceability: TC-AC-25.8."""
+
   def request(headers: list[tuple[bytes, bytes]], client: object) -> Request:
     return Request({"type": "http", "headers": headers, "client": client})
 

@@ -294,6 +294,7 @@ def test_atomic_write_fault_on_first_write_leaves_no_file(
 def test_atomic_write_fsyncs_file_then_directory(
   tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+  """Traceability: TC-AC-1.34."""
   events: list[str] = []
   real_fsync = fileio.os.fsync
   real_replace = fileio.os.replace
@@ -412,6 +413,7 @@ def test_open_append_fd_appends(tmp_path: Path) -> None:
 
 
 def test_open_append_fd_writes_at_end_after_seek(tmp_path: Path) -> None:
+  """Traceability: TC-AC-11.2."""
   path = tmp_path / "audit.log"
   path.write_bytes(b"head\n")
   fd = open_append_fd(path)

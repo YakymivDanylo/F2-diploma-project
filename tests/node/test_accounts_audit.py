@@ -189,6 +189,7 @@ def test_no_entry_contains_a_sentinel_secret(tmp_path: Path) -> None:
 
 
 def test_first_append_starts_the_chain_tc_ac_14_2(tmp_path: Path) -> None:
+  """Traceability: TC-AC-4.6."""
   entry = _log(tmp_path).append(_entry())
   assert entry["seq"] == 1
   assert entry["prev_hash"] == GENESIS_PREV_HASH == "0" * 64
@@ -207,6 +208,7 @@ def test_append_links_and_hashes_canonically_tc_ac_14_1(tmp_path: Path) -> None:
 def test_append_is_one_write_then_fsync_under_the_lock(
   tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+  """Traceability: TC-AC-11.2."""
   log = _log(tmp_path)
   _fill(log, 3)
   events: list[str] = []
@@ -298,6 +300,7 @@ def test_append_refuses_after_an_invalid_last_line(tmp_path: Path) -> None:
 
 
 def test_truncation_below_the_remembered_head_is_sticky(tmp_path: Path) -> None:
+  """Traceability: TC-AC-14.11."""
   log = _log(tmp_path)
   _fill(log, 12)
   path = tmp_path / "audit.log"
@@ -404,6 +407,8 @@ def test_reorder_is_detected(tmp_path: Path) -> None:
 
 
 def test_insert_is_detected(tmp_path: Path) -> None:
+  """Traceability: TC-AC-3.10."""
+
   def insert(lines: list[bytes]) -> None:
     lines.insert(3, lines[1])
 
@@ -438,6 +443,8 @@ def test_torn_tail_is_reported(tmp_path: Path) -> None:
 
 
 def test_tail_suffix_truncation_passes_limitation_l6(tmp_path: Path) -> None:
+  """Traceability: TC-AC-3.19."""
+
   def truncate(lines: list[bytes]) -> None:
     del lines[3:]
 
@@ -504,6 +511,7 @@ def test_read_page_streams_instead_of_reading_whole(
 
 
 def test_read_page_on_absent_log_is_empty(tmp_path: Path) -> None:
+  """Traceability: TC-AC-13.13."""
   page = _log(tmp_path).read_page(limit=50, offset=0)
   assert (page.entries, page.total) == ([], 0)
 

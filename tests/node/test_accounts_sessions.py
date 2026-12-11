@@ -75,6 +75,7 @@ def _index_free_session(created: int, expires: int):  # type: ignore[no-untyped-
 
 
 def test_revocation_mark_includes_the_same_millisecond() -> None:
+  """Traceability: TC-AC-7.18."""
   session = _index_free_session(T0, T0 + 1000)
   assert session_valid(session, _account(sessions_valid_after=T0), T0)
   assert not session_valid(session, _account(sessions_valid_after=T0 + 1), T0)  # now_ms + 1
@@ -97,6 +98,7 @@ def test_sixth_session_revokes_the_oldest(tmp_path: Path) -> None:
 
 
 def test_restart_keeps_unexpired_and_purges_expired(tmp_path: Path) -> None:
+  """Traceability: TC-AC-4.1."""
   wall = Wall()
   index = _index(tmp_path, wall)
   old = index.issue(A1)

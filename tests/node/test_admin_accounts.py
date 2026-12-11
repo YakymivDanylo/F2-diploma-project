@@ -55,6 +55,7 @@ def _create(node: Node, headers: dict[str, str], username: str, secret: str) -> 
 
 
 def test_create_issuer_tc_ac_12_1(auth_node: Node, operator: dict[str, str]) -> None:
+  """Traceability: TC-AC-12.25."""
   response = _create(auth_node, operator, "registrar2", password())
   assert response.status_code == 201
   assert response.headers["cache-control"] == "no-store"
@@ -109,6 +110,7 @@ def test_bad_paging_is_422_tc_ac_12_19(
 
 
 def test_disable_enable_reset_tc_ac_12_4_to_12_6(auth_node: Node, operator: dict[str, str]) -> None:
+  """Traceability: TC-AC-7.8, TC-AC-7.10, TC-AC-8.11, TC-AC-12.5, TC-AC-12.6."""
   secret = add_account(auth_node.env, "reg1")
   token = auth_node.token("reg1", secret)
   target = _id(auth_node, "reg1")
@@ -174,6 +176,7 @@ def test_username_rules_tc_ac_12_9_12_15(auth_node: Node, operator: dict[str, st
 def test_create_validation_tc_ac_12_16(
   auth_node: Node, operator: dict[str, str], body: dict[str, Any]
 ) -> None:
+  """Traceability: TC-AC-12.25."""
   response = auth_node.client.post("/admin/accounts", json=body, headers=operator)
   assert response.status_code == 422
   assert response.json()["error"]["code"] == "validation_error"
@@ -250,6 +253,7 @@ def test_issuer_and_pending_change_are_refused_tc_ac_12_12_12_13(auth_node: Node
 
 
 def test_unauthenticated_before_body_tc_ac_12_11_12_18(auth_node: Node) -> None:
+  """Traceability: TC-AC-19.8."""
   for headers in ({}, bearer("F" * 43)):
     response = auth_node.client.post("/admin/accounts", content=b"{bad", headers=headers)
     assert response.status_code == 401
@@ -293,6 +297,7 @@ def test_busy_tc_ac_12_22(
 def test_audit_failure_rolls_back_tc_ac_12_23(
   auth_node: Node, operator: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+  """Traceability: TC-AC-23.11."""
   secret = add_account(auth_node.env, "reg1")
   token = auth_node.token("reg1", secret)
   target = _id(auth_node, "reg1")
