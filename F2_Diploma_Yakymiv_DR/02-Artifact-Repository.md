@@ -21,7 +21,7 @@
 - Архітектурний огляд: `docs/research/epic3b_accounts_architecture_review.md` (PASS WITH CHANGES).
 - План: `docs/IMPLEMENTATION_PLAN.md`, розділ «Epic 3b» (Slices 3b-1…3b-9, D3b).
 - Контракт API: `docs/api/openapi.yaml` 1.1.0 (схема `bearerAuth`, `/auth/*`, `/admin/*`).
-- Діаграма прецедентів: `docs/uml/use-case-diagram.png` (актор «Оператор вузла», UC-15…17).
+- Діаграма прецедентів: `docs/uml/use-case-diagram.png` (9 прецедентів-цілей акторів, з них UC-07…UC-09 — Епік 3b; актор «Оператор вузла»; перебудовано 2026-12-11 за зауваженням викладача).
 - Код: `src/node/accounts/`, `src/node/api/{security,auth,admin}.py`; тести `tests/node/test_{accounts,auth,admin}_*.py`, `tests/node/test_documents_auth.py` (697 тестів).
 
 ## Наукові статті / тези
