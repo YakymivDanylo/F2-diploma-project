@@ -1,6 +1,6 @@
-"""Epic 3b cases that depend on Epic 6 (snapshots, the API-wide per-IP limiter): explicit
-skips with the blocking reason, plus the interim checks the QA file asks for until then
-(QA TC-AC-4.19, TC-AC-6.20, TC-AC-16.3)."""
+"""Epic 3b cases that depend on Epic 6 (snapshots, the API-wide per-IP limiter) or on the
+Epic 5 attacker image: explicit skips with the blocking reason, plus the interim checks the QA
+file asks for until then (QA TC-AC-4.19, TC-AC-6.20, TC-AC-16.3, TC-AC-15.14)."""
 
 from __future__ import annotations
 
@@ -46,3 +46,8 @@ def test_snapshot_holds_the_block_list_only_tc_ac_16_3() -> None:
 @pytest.mark.skip(reason="[BLOCKED-E6] TC-AC-6.20: needs the Epic 6 API-wide per-IP limiter")
 def test_epic6_limiter_and_login_limiter_are_independent_tc_ac_6_20() -> None:
   raise AssertionError("not reachable until Epic 6")
+
+
+@pytest.mark.skip(reason="[BLOCKED-E5] TC-AC-15.14: needs the Epic 5 attacker image and scripts")
+def test_attacker_image_holds_no_keys_or_accounts_tc_ac_15_14() -> None:
+  raise AssertionError("not reachable until Epic 5")

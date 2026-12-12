@@ -443,8 +443,11 @@ def test_no_committed_credential_or_password_build_arg_tc_ac_21_6() -> None:
   build argument at all (so none can carry a password) and the build context excludes keys
   and data (`.dockerignore`)."""
   import re
+  import shutil
   import subprocess
 
+  if shutil.which("git") is None:
+    pytest.skip("git is not installed (a container run without the repository tools)")
   tracked = subprocess.run(
     ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True
   ).stdout.splitlines()
