@@ -204,5 +204,8 @@ async def ws_blocks(websocket: WebSocket) -> None:
   if manager is None or not websocket.app.state.accepting:
     await websocket.close(1013)  # try again later
     return
+  # The transport address, never a proxy header (uvicorn runs with --no-proxy-headers). It only
+  # caps concurrent handshakes per address; peers are authenticated by the handshake signature,
+  # not by IP (UC-AC-15-EC8 / UC-AC-25-A3 leave proxy hardening of this channel out of scope).
   client = websocket.client
   await manager.accept_inbound(StarletteWs(websocket), remote=client.host if client else None)

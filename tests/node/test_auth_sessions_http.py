@@ -53,6 +53,7 @@ def test_me_contract_tc_ac_8_1(auth_node: Node) -> None:
 
 
 def test_absolute_ttl_tc_ac_7_1_7_3(node_env: NodeEnv, fast_hash: None, wall: Clock) -> None:
+  """Traceability: TC-AC-8.5."""
   with running_node(node_env.env) as node:
     secret = add_account(node.env, "reg1")
     login = node.login("reg1", secret).json()
@@ -73,6 +74,7 @@ def test_absolute_ttl_tc_ac_7_1_7_3(node_env: NodeEnv, fast_hash: None, wall: Cl
 def test_sessions_survive_a_restart_tc_ac_7_4(
   node_env: NodeEnv, fast_hash: None, wall: Clock
 ) -> None:
+  """Traceability: TC-AC-4.2."""
   with running_node(node_env.env) as node:
     secret = add_account(node.env, "reg1")
     short = node.token("reg1", secret)
@@ -105,6 +107,7 @@ def test_cli_revocation_in_another_process_tc_ac_7_5(auth_node: Node, command: s
 
 
 def test_disable_enable_does_not_revive_old_tokens_tc_ac_7_9(auth_node: Node) -> None:
+  """Traceability: TC-AC-2.4."""
   secret = add_account(auth_node.env, "reg1")
   token = auth_node.token("reg1", secret)
   assert run_cli(auth_node.env, "disable", "--username", "reg1") == 0
@@ -199,6 +202,7 @@ def test_logout_audit_failure_is_best_effort_tc_ac_8_7(
 
 
 def test_unauthenticated_calls_write_no_audit_tc_ac_8_9(auth_node: Node) -> None:
+  """Traceability: TC-AC-11.10."""
   add_account(auth_node.env, "reg1")
   before = audit_entries(auth_node.env)
   assert auth_node.client.get("/auth/me").status_code == 401  # creates the counter
@@ -214,6 +218,7 @@ def test_unauthenticated_calls_write_no_audit_tc_ac_8_9(auth_node: Node) -> None
 
 
 def test_logout_oversize_body_is_413_before_auth_tc_ac_8_10_8_12(auth_node: Node) -> None:
+  """Traceability: TC-AC-19.8."""
   response = auth_node.client.post("/auth/logout", content=b"x" * 4097)
   assert response.status_code == 413
   assert response.headers["cache-control"] == "no-store"

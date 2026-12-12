@@ -566,6 +566,7 @@ class AccountService:
         self.sessions.revoke(issued.session.session_id)
       except Exception:  # noqa: BLE001 - the orphan session expires by TTL (D-6)
         log.error("could not discard the session of a login whose audit entry failed")
+      self._audit_checked = False  # re-check the file (torn tail?) before the next action
       log.error("login_success could not be audited (%s); no token issued", type(exc).__name__)
       raise AuditUnavailable() from None
     return LoginResult(issued.token, issued.session, account)
@@ -677,6 +678,7 @@ class AccountService:
     except LockTimeout:
       raise StoreUnavailable(2) from None
     except AuditFailed:
+      self._audit_checked = False  # re-check the file (torn tail?) before the next action
       raise AuditUnavailable() from None
     except StateUncertain:
       self.mark_uncertain()

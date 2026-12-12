@@ -87,6 +87,7 @@ def test_issuer_issues_and_both_entries_are_linked_tc_ac_10_1_11_1(
 def test_unauthenticated_is_401_before_the_body_tc_ac_10_8_10_9(
   pow_node: Node, headers: dict[str, str]
 ) -> None:
+  """Traceability: TC-AC-10.21, TC-AC-11.11, TC-AC-26.3."""
   for raw in (b'{"hash":"x"}', b'{"hash":"a","hash":"b"}', b"{bad"):
     response = pow_node.client.post(
       "/documents", content=raw, headers={**headers, "Content-Type": "application/json"}
@@ -98,6 +99,7 @@ def test_unauthenticated_is_401_before_the_body_tc_ac_10_8_10_9(
 
 
 def test_revoked_and_disabled_tokens_are_401_tc_ac_10_8(pow_node: Node) -> None:
+  """Traceability: TC-AC-7.13."""
   secret = add_account(pow_node.env, "reg1")
   logged_out = pow_node.token("reg1", secret)
   pow_node.client.post("/auth/logout", headers=bearer(logged_out))
@@ -116,6 +118,7 @@ def test_two_authorization_headers_are_401(pow_node: Node, issuer: dict[str, str
 
 
 def test_operator_is_403_even_with_a_bad_body_tc_ac_10_5_10_11_10_23(pow_node: Node) -> None:
+  """Traceability: TC-AC-4.5, TC-AC-10.13, TC-AC-10.21, TC-AC-11.4, TC-AC-26.3."""
   operator = bearer(pow_node.token("op1", add_account(pow_node.env, "op1", "operator")))
   valid = _post(pow_node, operator)
   invalid = pow_node.client.post(
@@ -150,6 +153,7 @@ def test_pending_change_is_403_tc_ac_10_10_10_22(pow_node: Node) -> None:
 def test_validation_precedes_readiness_d1_tc_ac_10_16(
   pow_node: Node, issuer: dict[str, str]
 ) -> None:
+  """Traceability: TC-AC-11.22."""
   pow_node.app.state.accepting = False
   invalid = pow_node.client.post(
     "/documents", json={"hash": "nope", "metadata": {}}, headers=issuer
@@ -166,6 +170,7 @@ def test_validation_precedes_readiness_d1_tc_ac_10_16(
 def test_every_outcome_writes_one_pair_tc_ac_11_3_11_16(
   pow_node: Node, issuer: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+  """Traceability: TC-AC-11.22."""
   assert _post(pow_node, issuer).status_code == 202
   duplicate = _post(pow_node, issuer)
   assert duplicate.status_code == 409
@@ -195,6 +200,7 @@ def _invalid(node: Node) -> Any:
 def test_issue_requested_failure_signs_nothing_tc_ac_10_15_11_8(
   pow_node: Node, issuer: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+  """Traceability: TC-AC-11.14."""
   audit = pow_node.service.audit
   monkeypatch.setattr(audit, "append", fail_on("issue_requested", audit.append))
   signed: list[object] = []
@@ -308,6 +314,7 @@ def test_denied_audit_failure_keeps_the_403_tc_ac_11_13(
 def test_public_surfaces_ignore_authorization_tc_ac_14_x(
   pow_node: Node, issuer: dict[str, str]
 ) -> None:
+  """Traceability: TC-AC-15.1."""
   assert _post(pow_node, issuer).status_code == 202
   for path in ("/chain", "/node/info", "/peers", "/metrics/consensus", f"/documents/{H2}"):
     plain = pow_node.client.get(path)

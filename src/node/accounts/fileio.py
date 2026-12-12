@@ -300,6 +300,8 @@ def _mode_problem(path: Path, expect_dir: bool) -> str | None:
     st = os.lstat(path)
   except FileNotFoundError:
     return None
+  except PermissionError:  # a directory without search permission (e.g. mode 0000)
+    return f"{path} cannot be inspected; fix with: chmod {DIR_MODE:o} {path.parent}"
   if _is_link(st):
     return f"{path} is a symlink; symbolic links are refused in the accounts store"
   wanted = DIR_MODE if expect_dir else FILE_MODE

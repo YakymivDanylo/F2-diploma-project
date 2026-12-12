@@ -44,6 +44,7 @@ def _uniform(response: Any) -> tuple[int, bytes, list[tuple[str, str]]]:
 
 
 def test_login_success_contract_tc_ac_5_1(auth_node: Node) -> None:
+  """Traceability: TC-AC-19.2."""
   secret = add_account(auth_node.env, "reg1")
   response = auth_node.login("reg1", secret, headers={"Authorization": "Bearer garbage"})
   assert response.status_code == 200, response.text
@@ -93,6 +94,7 @@ def test_must_change_flag_in_login_tc_ac_5_5(auth_node: Node) -> None:
 
 
 def test_uniform_failure_tc_ac_5_10(auth_node: Node) -> None:
+  """Traceability: TC-AC-4.4, TC-AC-5.15."""
   secret = add_account(auth_node.env, "reg1")
   disabled = add_account(auth_node.env, "dis1")
   assert run_cli(auth_node.env, "disable", "--username", "dis1") == 0
@@ -190,6 +192,7 @@ def test_authorization_header_is_ignored_tc_ac_5_33(auth_node: Node) -> None:
 
 
 def test_session_cap_revokes_the_oldest_tc_ac_5_8(auth_node: Node) -> None:
+  """Traceability: TC-AC-7.6."""
   secret = add_account(auth_node.env, "reg1")
   tokens = [auth_node.token("reg1", secret) for _ in range(6)]
   statuses = [auth_node.client.get("/auth/me", headers=bearer(t)).status_code for t in tokens]
@@ -209,6 +212,7 @@ def test_same_millisecond_logins_are_distinct_tc_ac_5_9(
 
 
 def test_account_added_while_running_tc_ac_5_31(auth_node: Node) -> None:
+  """Traceability: TC-AC-24.1."""
   assert auth_node.client.get("/node/info").status_code == 200
   secret = add_account(auth_node.env, "late1")
   assert auth_node.login("late1", secret).status_code == 200
@@ -348,6 +352,7 @@ def test_outdated_hash_is_rehashed_tc_ac_5_7(stronger_node: Node) -> None:
 def test_rehash_write_failure_still_logs_in_tc_ac_5_32(
   stronger_node: Node, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
+  """Traceability: TC-AC-20.13."""
   secret = add_account(stronger_node.env, "reg1")
   old = _stored_hash(stronger_node)
 

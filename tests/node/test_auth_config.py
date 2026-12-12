@@ -49,6 +49,7 @@ def test_boundaries_are_accepted_tc_ac_18_2(node_env: NodeEnv, name: str) -> Non
 
 @pytest.mark.parametrize("name", sorted(BOUNDS))
 def test_invalid_values_name_the_variable_tc_ac_18_4(node_env: NodeEnv, name: str) -> None:
+  """Traceability: TC-AC-4.14."""
   low, high = BOUNDS[name]
   bad = [str(low - 1), "abc", "1.5", "", "   "]
   if high is not None:
@@ -101,6 +102,7 @@ def test_auth_config_is_frozen_and_independent_tc_ac_18_11(node_env: NodeEnv) ->
   ["AUTH_DISABLED", "INSECURE_DEV_MODE", "DISABLE_AUTH", "NO_AUTH", "TRUSTED_PROXIES"],
 )
 def test_no_bypass_or_proxy_setting_exists_tc_ac_25_7(node_env: NodeEnv, bypass: str) -> None:
+  """Traceability: TC-AC-18.6."""
   config = _config(node_env, **{bypass: "1"})
   assert config == _config(node_env)
   fields = {f.name for f in dataclasses.fields(AuthConfig)}

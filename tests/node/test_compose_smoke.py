@@ -436,3 +436,48 @@ def test_no_password_or_token_literals_tc_ac_17_11() -> None:
     forbidden = in_python if path.suffix == ".py" else in_config
     for match in forbidden.finditer(text):
       raise AssertionError(f"{path.name}: possible credential literal {match.group(0)[:40]!r}")
+
+
+def test_no_committed_credential_or_password_build_arg_tc_ac_21_6() -> None:
+  """No account store, session, audit log, key or env file is committed; the image takes no
+  build argument at all (so none can carry a password) and the build context excludes keys
+  and data (`.dockerignore`)."""
+  import re
+  import shutil
+  import subprocess
+
+  if shutil.which("git") is None:
+    pytest.skip("git is not installed (a container run without the repository tools)")
+  tracked = subprocess.run(
+    ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True
+  ).stdout.splitlines()
+  forbidden = re.compile(
+    r"(^|/)(accounts\.json|sessions\.json|audit\.log|auth\.lock|node\.lock|\.env)$|\.(pem|key)$"
+  )
+  assert [p for p in tracked if forbidden.search(p)] == []
+  dockerfile = (ROOT / "docker" / "node.Dockerfile").read_text(encoding="utf-8")
+  assert not re.search(r"^\s*ARG\b", dockerfile, re.M)
+  assert not re.search(r"^\s*ENV\b[^\n]*(PASSWORD|TOKEN|SECRET)", dockerfile, re.M)
+  ignored = (ROOT / ".dockerignore").read_text(encoding="utf-8").split()
+  for pattern in ("data/", "**/*.pem", "**/*.key", "config/*.json", "tests/"):
+    assert pattern in ignored, pattern
+
+
+def test_live_image_layers_hold_no_credential_tc_ac_21_6() -> None:
+  import re
+  import shutil
+  import subprocess
+
+  if shutil.which("docker") is None:
+    _unavailable("docker is not available")
+  done = subprocess.run(
+    ["docker", "history", "--no-trunc", "--format", "{{.CreatedBy}}", "diploma-node:latest"],
+    capture_output=True,
+    text=True,
+  )
+  if done.returncode != 0:
+    _unavailable("the diploma-node:latest image is not built (docker compose build)")
+  layers = done.stdout
+  assert "src" in layers  # the history really was read
+  assert not re.search(r"(PASSWORD|TOKEN|SECRET)[A-Z_]*=\S", layers)
+  assert not re.search(r"--password(?!-stdin)", layers)

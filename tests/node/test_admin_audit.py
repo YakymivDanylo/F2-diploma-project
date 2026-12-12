@@ -63,6 +63,7 @@ def test_newest_first_full_schema_tc_ac_13_1_13_2(
 
 
 def test_filters_tc_ac_13_3_13_4_13_7(auth_node: Node, operator: dict[str, str]) -> None:
+  """Traceability: TC-AC-11.6."""
   for name in ("reg1", "reg2"):
     created = auth_node.client.post(
       "/admin/accounts", json={"username": name, "password": password()}, headers=operator
@@ -105,6 +106,7 @@ def test_paging_tc_ac_13_5_13_17(auth_node: Node, operator: dict[str, str]) -> N
 def test_bad_queries_tc_ac_13_9_to_13_11(
   auth_node: Node, operator: dict[str, str], query: str
 ) -> None:
+  """Traceability: TC-AC-13.10, TC-AC-13.11."""
   response = auth_node.client.get(f"/admin/audit{query}", headers=operator)
   assert response.status_code == 422
   assert response.json()["error"]["code"] == "validation_error"
@@ -131,6 +133,7 @@ def test_damaged_log_is_503_tc_ac_13_12(auth_node: Node, operator: dict[str, str
 def test_failed_login_with_password_as_username_tc_ac_13_16(
   auth_node: Node, operator: dict[str, str]
 ) -> None:
+  """Traceability: TC-AC-5.25."""
   assert auth_node.login("Hunter2Hunter2!x y", password()).status_code == 401
   entries = auth_node.client.get("/admin/audit?event=login_failure", headers=operator).json()
   assert entries["entries"][0]["username"] is None

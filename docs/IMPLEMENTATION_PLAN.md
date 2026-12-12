@@ -821,13 +821,45 @@ Not a numbered slice: a cross-cutting pass over Epics 2–3 as built (Slices 2�
 
 ### Epic 3b acceptance criteria
 
-- [ ] Every PRD §3b acceptance box is ticked except the Epic 4 SPA box (owned by Slices 20–21); the Documentation box is ticked by D3b.
+- [x] Every PRD §3b acceptance box is ticked except the Epic 4 SPA box (owned by Slices 20–21); the Documentation box is ticked by D3b.
 - [ ] All 460 TC-AC rows are implemented as tests or manual checks; P0 and P1 are green on Windows (POSIX rows skipped) and in Linux CI/container (POSIX rows run); only `[BLOCKED-E6]` 4.19, 6.20, 16.3 are skipped, with a reason string.
-- [ ] The existing Epic 1–3 suite passes with the same or a higher test count; the cluster and restart tests use a per-node `ACCOUNTS_DIR` and `NodeContext.close()`.
-- [ ] `python -m mypy` is strict-clean for `blockchain_core` AND `node.accounts`; ruff check and format are clean.
-- [ ] `blockchain_core` is unchanged (`git diff --stat src/blockchain_core` empty for the epic); the AST layering test is green.
-- [ ] The 4-node compose demo (PBFT): accounts provisioned through `accounts-node2`, login, issue at `node2`, verify at `node3` without an account, audit visible only on `node2`.
-- [ ] The D3b grep sweep is clean and markdownlint is green.
+- [x] The existing Epic 1–3 suite passes with the same or a higher test count; the cluster and restart tests use a per-node `ACCOUNTS_DIR` and `NodeContext.close()`.
+- [x] `python -m mypy` is strict-clean for `blockchain_core` AND `node.accounts`; ruff check and format are clean.
+- [x] `blockchain_core` is unchanged (`git diff --stat src/blockchain_core` empty for the epic); the AST layering test is green.
+- [x] The 4-node compose demo (PBFT): accounts provisioned through `accounts-node2`, login, issue at `node2`, verify at `node3` without an account, audit visible only on `node2`.
+- [x] The D3b grep sweep is clean and markdownlint is green.
+
+**Status (2026-12-11, after PR #14 merged as 51b8d62):** 6 of 7 criteria met.
+
+- PRD §3b is ticked except the Epic 4 SPA box.
+- Full suite on Windows: 2213 passed, 65 skipped. Linux container (uid 10001): 1676 passed, 8 skipped.
+- ruff and mypy (strict) are clean.
+- `git diff --stat 8d07fdc~1 534d264 -- src/blockchain_core` is empty.
+- The compose demo was walked on 2026-12-09.
+- The grep sweep is clean and markdownlint reports 0 issues.
+
+**Open: the TC-AC criterion.** The QA file has 462 rows. A traceability audit on 2026-12-11 read the test bodies of the 186 rows not referenced by ID and closed the P0 part on branch `fix/epic3b-tc-traceability`:
+
+- Step 1: 61 existing tests now name the 59 TC-AC rows they already covered (docstring `Traceability: TC-AC-…`).
+- Step 2: new tests for every P0 gap and every partially covered P0 row. Files: `test_auth_ledger_separation.py` (no staff identity on the ledger; sessions and node credentials do not mix), `test_auth_proxy_headers_uvi.py` (real uvicorn: forged proxy headers, no secret in server logs), `test_auth_secret_scan.py`, `test_auth_route_matrix.py`, `test_auth_concurrency.py`, `test_accounts_audit_canonical.py`, plus 21.6 in `test_compose_smoke.py`.
+- Step 3: `[BLOCKED-E6]` skips with a reason for 4.19, 6.20 and 16.3 (`test_auth_blocked_epic6.py`, with the interim static check of 4.19/16.3); the README now states the `WS /ws/blocks` proxy-header caveat (15.15).
+
+After the three steps 380 of 462 rows were referenced by a test or a skip (287 before the audit by the same list-aware count). Manual checks done: 15.4, 15.15, 19.4, 21.1, 21.4 (compose review: a new `accounts-nodeN` service needs no cross-node coordination), 21.11, 26.7.
+
+**Follow-ups A, B and C (2026-12-12, same branch).** Every row listed in the three follow-ups now has a test:
+
+- A (P1) and B (P2): `test_accounts_cli_followup.py` (CLI, audit-verify/repair, the crash residual 23.7, the 100k-entry streaming 3.20 and 13.14), `test_auth_sessions_followup.py` (passwords taken literally, sessions over time, the shared hash cap 12.27, peak memory 5.28), `test_auth_issuance_followup.py` (pauses after authentication, the audit pair under disconnect and `kill`, NFR-P2 inputs 10.20/11.17), `test_auth_transport_followup.py` (read-only volume, disk full, one ERROR per cause, 405/no-store matrices, golden public responses against the pre-epic build, static scans 15.13 and 26.8), `test_auth_cluster_followup.py` (PBFT4: 10.6, 16.4, 16.9).
+- C (compose E2E): `test_compose_accounts_e2e.py` starts its own projects `diploma-tc` and `diploma-tc-pow` and removes them with `down -v`; all 12 rows pass on the built image. The pseudo-TTY half of 21.9 runs only on a POSIX host with Docker. 21.6's live image-layer scan passes.
+- 15.14 is now an explicit `[BLOCKED-E5]` skip (Epic 5 attacker image).
+
+Two product defects were found and fixed with their tests:
+
+- A torn or invalid `audit.log` tail that appears while the node runs made every login log its own ERROR without the `audit-repair` hint (TC-AC-20.3). A failed audit append now forces a re-check of the file, so the next request degrades once with the hint and is refused before any Argon2id work.
+- An accounts directory without search permission (mode `0000`) made login answer `500`: the permission check could not `lstat` the store files (found by the compose run of TC-AC-15.7). It is now a degraded cause with the `chmod` hint (`503 auth_store_unavailable`), also for the CLI.
+
+Now 455 of 462 rows are referenced by a test or a skip; the other 7 are the manual checks above. Measured NFR-P2 inputs (Windows, in-process): authentication p95 0.44 ms, audit `fsync` p95 1.03 ms, two `fsync`s per issuance.
+
+The criterion box stays open for one reason: 15.14 is skipped as `[BLOCKED-E5]`, which is outside the criterion's list of allowed `[BLOCKED-E6]` skips. It closes with Epic 5 (or by amending the criterion).
 
 ---
 

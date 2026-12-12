@@ -108,6 +108,7 @@ def auth(service: AccountService, token: str) -> Any:
 def test_fresh_boot_creates_the_directory_and_holds_node_lock_tc_ac_4_8(
   tmp_path: Path, wall: Wall, services: list[AccountService], caplog: pytest.LogCaptureFixture
 ) -> None:
+  """Traceability: TC-AC-4.1, TC-AC-24.2."""
   directory = tmp_path / "missing" / "accounts"
   (tmp_path / "missing").mkdir()
   with caplog.at_level(logging.INFO, logger="node.auth"):
@@ -185,6 +186,7 @@ def test_a_killed_holder_releases_node_lock_tc_ac_14_15_24_9(
 def test_no_warning_with_an_active_operator_tc_ac_4_18(
   tmp_path: Path, wall: Wall, services: list[AccountService], caplog: pytest.LogCaptureFixture
 ) -> None:
+  """Traceability: TC-AC-20.7."""
   directory = tmp_path / "acc"
   _create(directory, "op1", "operator")
   _open(directory, wall, services)
@@ -236,6 +238,7 @@ def test_bad_accounts_file_degrades_but_boots_tc_ac_4_10_4_11(
 def test_bad_sessions_file_does_not_degrade_tc_ac_4_15(
   tmp_path: Path, wall: Wall, services: list[AccountService]
 ) -> None:
+  """Traceability: TC-AC-20.13."""
   directory = tmp_path / "acc"
   _create(directory, "reg1")
   (directory / "sessions.json").write_bytes(b"{garbage")
@@ -254,6 +257,7 @@ def test_bad_sessions_file_does_not_degrade_tc_ac_4_15(
 def test_damaged_audit_tail_degrades_only_audited_actions_tc_ac_4_13_20_2(
   tmp_path: Path, wall: Wall, services: list[AccountService], tail: bytes, code: str
 ) -> None:
+  """Traceability: TC-AC-22.2."""
   directory = tmp_path / "acc"
   _create(directory, "reg1")
   with open(directory / "audit.log", "ab") as handle:
@@ -297,6 +301,7 @@ def test_insecure_permissions_degrade_and_a_chmod_fix_clears_tc_ac_4_12_20_4_24_
 def test_missing_directory_at_runtime_and_back_tc_ac_20_4(
   tmp_path: Path, wall: Wall, services: list[AccountService]
 ) -> None:
+  """Traceability: TC-AC-20.5."""
   parent = tmp_path / "parent"
   parent.mkdir()
   directory = parent / "acc"
@@ -338,6 +343,7 @@ def test_authenticate_valid_expired_and_unknown_tokens(
 def test_cli_change_is_seen_without_restart_tc_ac_4_9_2_6(
   tmp_path: Path, wall: Wall, services: list[AccountService]
 ) -> None:
+  """Traceability: TC-AC-24.1."""
   directory = tmp_path / "acc"
   _create(directory, "reg1")
   service = _open(directory, wall, services)
@@ -354,6 +360,7 @@ def test_cli_change_is_seen_without_restart_tc_ac_4_9_2_6(
 def test_runtime_corruption_fails_closed_then_recovers_tc_ac_20_8_20_4(
   tmp_path: Path, wall: Wall, services: list[AccountService]
 ) -> None:
+  """Traceability: TC-AC-11.12."""
   directory = tmp_path / "acc"
   _create(directory, "reg1")
   service = _open(directory, wall, services)
@@ -406,6 +413,7 @@ def test_lock_timeout_is_a_transient_503_with_retry_after_2_tc_ac_20_9(
 def test_audit_head_regression_is_sticky_until_a_new_instance_b_5(
   tmp_path: Path, wall: Wall, services: list[AccountService]
 ) -> None:
+  """Traceability: TC-AC-14.11."""
   directory = tmp_path / "acc"
   for name in ("reg1", "reg2", "reg3"):
     _create(directory, name)

@@ -65,6 +65,7 @@ def test_success_resets_only_the_username_tc_ac_6_2(auth_node: Node, mono: Clock
 def test_one_lockout_entry_and_none_per_refusal_tc_ac_6_3_5_36(
   auth_node: Node, mono: Clock
 ) -> None:
+  """Traceability: TC-AC-14.17."""
   secret = add_account(auth_node.env, "reg1")
   for _ in range(5):
     _login(auth_node, IP_A, "reg1", "wrong-" + secret)

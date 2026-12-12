@@ -57,12 +57,17 @@ def free_port() -> int:
 
 
 @contextmanager
-def serve(app: Any, host: str = "127.0.0.1") -> Iterator[int]:
-  """Serve `app` on a free port with the entrypoint's options; yields the port."""
+def serve(app: Any, host: str = "127.0.0.1", **overrides: Any) -> Iterator[int]:
+  """Serve `app` on a free port with the entrypoint's options; yields the port.
+
+  `overrides` are extra `uvicorn.Config` arguments (e.g. logging); they never replace an
+  entrypoint flag."""
   options = uvicorn_options(entrypoint_uvicorn_args())
   options.pop("workers", None)  # one in-process server is one worker
+  assert not set(overrides) & set(options), "overrides must not change entrypoint flags"
+  config = {"log_level": "warning", **overrides}
   port = free_port()
-  server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="warning", **options))
+  server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, **options, **config))
   thread = threading.Thread(target=server.run, daemon=True)
   thread.start()
   try:
